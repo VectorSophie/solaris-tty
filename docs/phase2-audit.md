@@ -390,15 +390,20 @@ Added the two bodies the spec names as "strong candidates":
 energy conservation and all other scenario tests still pass unchanged
 (3 more O(n^2) gravity pairs on a body count this small is immaterial).
 
-**Deliberately not implemented: the stylized asteroid belt.** The spec
-itself hedges this as a "potential" feature, explicitly warns against
-"thousands of mutually gravitating asteroid Bodies," and says "do not
-implement all by reflex." A correct version needs to be a visual-only,
-non-gravitating particle system (analytic Kepler propagation, not O(n^2)
-World.bodies) with a realistic semi-major-axis/eccentricity distribution
-and Kirkwood gaps researched properly -- a genuinely new subsystem, not an
-extension of anything built this session. Given everything else landed,
-this is left as explicitly deferred rather than rushed.
+**Stylized asteroid belt: now implemented** (`render/belt.rs`), after
+dedicated research (`docs/phase2-research-belt.md`: Kirkwood gap locations
+and Jupiter resonances, real belt zone structure, Rayleigh eccentricity/
+inclination distributions). Visual-only and analytically Kepler-propagated
+via the existing `sim::kepler::state_from_elements` -- never added to
+`World.bodies`, never touches the O(n^2) gravity solver. A tiny inline
+deterministic PRNG (SplitMix64, fixed-seeded, no new dependency) generates
+~120-250 particles (gated by `QualityParams.belt_particle_count`, 0 at
+Basic) via rejection sampling that thins the four strong Kirkwood gaps
+(3:1, 5:2, 7:3, 2:1) and tapers at both edges instead of a hard cutoff.
+Rendered only when a body literally named "Sun" exists in the scene
+(correctly skips `binary`/`jupiter`, which don't have one). 5 unit tests
+including a large-sample statistical check that gap centres are measurably
+thinner than their neighbors, and a Kepler-period round-trip check.
 - Motion-legibility equal-time trail markers (`motion_tick_count` exists in
   `QualityParams` but nothing reads it yet) — Stage F.
 - `--quality`/`:quality`/`Q` exist and gate rendering, but no benchmark

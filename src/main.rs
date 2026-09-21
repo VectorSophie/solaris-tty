@@ -363,6 +363,8 @@ fn bench_render() -> Result<()> {
         let physics_per_frame = physics_t.elapsed().as_secs_f64() / FRAMES as f64;
 
         let stars = starfield::generate(quality.params().star_count);
+        let belt =
+            solaris_tty::render::belt::generate(quality.params().belt_particle_count, 0xA57E_012D);
         let cam = Camera::looking_at_origin(Vec3::new(0.0, 16.0, 11.0));
         let mut fb = FrameBuffer::new(120, 40);
         let selected = world.find_body("Earth").unwrap_or(0);
@@ -370,7 +372,7 @@ fn bench_render() -> Result<()> {
         let draw_t = Instant::now();
         for _ in 0..FRAMES {
             fb.clear();
-            scene::render(&mut fb, &cam, &world, selected, &stars, options);
+            scene::render(&mut fb, &cam, &world, selected, &stars, &belt, options);
         }
         let draw_per_frame = draw_t.elapsed().as_secs_f64() / FRAMES as f64;
 

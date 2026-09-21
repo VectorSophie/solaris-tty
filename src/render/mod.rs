@@ -1,5 +1,6 @@
 //! Terminal 3D rendering. Knows nothing about physics beyond reading body state.
 
+pub mod belt;
 pub mod camera;
 pub mod cell;
 pub mod earth_mask;

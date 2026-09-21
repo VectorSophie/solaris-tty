@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use crossterm::style::Color;
 use glam::{Mat3, Mat4, Vec3, Vec4};
 
+use super::belt;
 use super::camera::Camera;
 use super::framebuffer::FrameBuffer;
 use super::orientation::{self, UniformOrientation};
@@ -161,6 +162,7 @@ impl RenderQuality {
                 motion_tick_count: 0,
                 ambient_light: 0.16,
                 surface_features: false,
+                belt_particle_count: 0,
             },
             Self::Standard => QualityParams {
                 star_count: 500,
@@ -169,6 +171,7 @@ impl RenderQuality {
                 motion_tick_count: 8,
                 ambient_light: 0.10,
                 surface_features: true,
+                belt_particle_count: 120,
             },
             Self::Advanced => QualityParams {
                 star_count: 900,
@@ -177,6 +180,7 @@ impl RenderQuality {
                 motion_tick_count: 12,
                 ambient_light: 0.06,
                 surface_features: true,
+                belt_particle_count: 250,
             },
         }
     }
@@ -193,6 +197,9 @@ pub struct QualityParams {
     /// Whether to sample per-pixel surface identity (Earth land, Jupiter
     /// bands/GRS) at all. Basic skips it for speed and draws a flat sphere.
     pub surface_features: bool,
+    /// Stylized main-belt particle count (see `render::belt`). Basic skips
+    /// it entirely.
+    pub belt_particle_count: usize,
 }
 
 // Correct helix: the Sun drifts ~230 km/s around the galaxy and the ecliptic is
@@ -387,6 +394,7 @@ pub fn render(
     world: &World,
     selected: usize,
     stars: &[Star],
+    belt: &[belt::Particle],
     options: RenderOptions,
 ) {
     let RenderOptions {
@@ -413,6 +421,25 @@ pub fn render(
         let world_pt = cam.pos + s.dir * STAR_DIST;
         if let Some((px, py, _)) = project(&mvp, world_pt, wf, phf) {
             fb.write_pixel(px as i32, py as i32, s.color, STAR_DEPTH);
+        }
+    }
+
+    // --- stylized main-belt particles: analytic Kepler positions, never
+    // touching the gravity solver. Only drawn when a real Sun is present
+    // (see render::belt) -- meaningless in scenarios like binary/jupiter. ---
+    if let Some(sun) = world.bodies.iter().find(|b| b.name == "Sun") {
+        let mu = world.g * sun.mass;
+        let belt_col = dim(Color::Rgb {
+            r: 170,
+            g: 150,
+            b: 120,
+        });
+        for p in belt {
+            let pos = belt::position_at(p, mu, world.time);
+            let rp = world_to_render(mode, frame_world(rep, pos, ref_cur));
+            if let Some((px, py, iz)) = project(&mvp, rp, wf, phf) {
+                fb.plot_braille((px * 2.0) as i32, (py * 2.0) as i32, iz, belt_col);
+            }
         }
     }
 

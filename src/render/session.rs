@@ -1,5 +1,6 @@
 //! Shared scene-rendering state for interactive and headless output paths.
 
+use super::belt::{self, Particle};
 use super::camera::Camera;
 use super::framebuffer::FrameBuffer;
 use super::scale::ScaleMode;
@@ -7,6 +8,10 @@ use super::scene::{self, Fill, RenderQuality, Representation};
 use super::starfield::{self, Star};
 use crate::scenario::Loaded;
 use crate::sim::World;
+
+/// Fixed seed for the stylized main-belt particle generator: the same belt
+/// every run, never system time/entropy.
+const BELT_SEED: u64 = 0xA57E_012D;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenderOptions {
@@ -39,6 +44,7 @@ pub struct RenderSession {
     pub options: RenderOptions,
     framebuffer: FrameBuffer,
     stars: Vec<Star>,
+    belt: Vec<Particle>,
 }
 
 impl RenderSession {
@@ -51,9 +57,10 @@ impl RenderSession {
     ) -> Self {
         Self {
             camera,
-            options,
             framebuffer: FrameBuffer::new(width, height),
             stars: starfield::generate(star_count),
+            belt: belt::generate(options.quality.params().belt_particle_count, BELT_SEED),
+            options,
         }
     }
 
@@ -61,10 +68,11 @@ impl RenderSession {
         self.framebuffer.resize(width, height);
     }
 
-    /// Switch quality level, regenerating the starfield to match its star count.
+    /// Switch quality level, regenerating the starfield and belt to match.
     pub fn set_quality(&mut self, quality: RenderQuality) {
         self.options.quality = quality;
         self.stars = starfield::generate(quality.params().star_count);
+        self.belt = belt::generate(quality.params().belt_particle_count, BELT_SEED);
     }
 
     pub fn framebuffer(&self) -> &FrameBuffer {
@@ -83,6 +91,7 @@ impl RenderSession {
             world,
             selected,
             &self.stars,
+            &self.belt,
             self.options,
         );
         self.framebuffer.composite_pixels();

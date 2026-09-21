@@ -38,6 +38,7 @@ fn render_to_text(fill: Fill, show_chrome: bool) -> String {
         &world,
         sun,
         &stars,
+        &[],
         RenderOptions {
             scale: ScaleMode::Compressed,
             representation: Representation::Heliocentric,
@@ -121,6 +122,7 @@ fn helical_and_vortex_render_differently() {
             &world,
             0,
             &stars,
+            &[],
             RenderOptions {
                 scale: ScaleMode::Compressed,
                 representation: rep,
@@ -206,7 +208,7 @@ fn earth_closeup_pixel_colors(
     let mut fb = FrameBuffer::new(120, 40);
     let stars = solaris_tty::render::starfield::generate(0);
     fb.clear();
-    scene::render(&mut fb, &cam, &world, earth, &stars, options);
+    scene::render(&mut fb, &cam, &world, earth, &stars, &[], options);
     fb.composite_pixels();
     fb.dirty_iter()
         .filter_map(|(_, _, cell)| match cell.fg {
@@ -263,7 +265,7 @@ fn planet_disc_luminance(star_positions: &[[f64; 3]]) -> f32 {
     let mut fb = FrameBuffer::new(120, 40);
     let stars = solaris_tty::render::starfield::generate(0);
     fb.clear();
-    scene::render(&mut fb, &cam, &world, 0, &stars, options);
+    scene::render(&mut fb, &cam, &world, 0, &stars, &[], options);
     fb.composite_pixels();
     fb.dirty_iter()
         .filter_map(|(_, _, cell)| match cell.fg {
@@ -334,6 +336,7 @@ fn vortex_shape_is_independent_of_trail_timestamp_spacing() {
             world,
             0,
             &stars,
+            &[],
             RenderOptions {
                 scale: ScaleMode::Compressed,
                 representation: Representation::Vortex,
