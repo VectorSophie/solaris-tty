@@ -8,13 +8,16 @@ use super::starfield::{self, Star};
 use crate::scenario::Loaded;
 use crate::sim::World;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenderOptions {
     pub scale: ScaleMode,
     pub representation: Representation,
     pub fill: Fill,
     pub chrome: bool,
     pub quality: RenderQuality,
+    /// Julian Date that `world.time == 0` corresponds to; see
+    /// [`crate::render::orientation`] for how this feeds body orientation.
+    pub epoch_jd: f64,
 }
 
 impl RenderOptions {
@@ -26,6 +29,7 @@ impl RenderOptions {
             fill: Fill::from_name(&loaded.fill).unwrap_or(Fill::Blocks),
             chrome: loaded.show_labels,
             quality: RenderQuality::from_name(&loaded.quality).unwrap_or(RenderQuality::Standard),
+            epoch_jd: loaded.epoch_jd,
         }
     }
 }

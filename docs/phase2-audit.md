@@ -190,3 +190,70 @@ bearing pre-Qwen foundation and are kept as-is going into the rewrite.
 Stage A: fix the build (wire `quality` for real, not just silence the
 compiler error), delete the three dead files, and get `cargo test` /
 `cargo clippy` running clean as a baseline before any redesign work.
+
+## Stage B: orientation + Earth/Jupiter surface (done)
+
+Research landed in `docs/phase2-research.md` (IAU WGCCRE 2009 report,
+Archinal et al. 2011). Rebuilt from scratch, not patched:
+
+- `render/orientation.rs`: correct Earth (W-dot 360.9856235 deg/day) and
+  Jupiter System III (870.536 deg/day, not the dead code's fabricated
+  12.557) constants, with an explicit `ecliptic -> ICRF equatorial ->
+  body-fixed` rotation chain (previously missing entirely) and a documented
+  `PoleFrame` distinction so a body's own `axial_tilt`/`rotation_hours`
+  fallback (`ApproximateObliquity`) is expressed directly in the simulation's
+  ecliptic frame instead of incorrectly borrowing Jupiter's ICRF pole. Fixed
+  the real unit bug too: the fallback's rotation rate is now `360 /
+  (rotation_hours / 24)` degrees/day, not degrees/second. 10 unit tests
+  (full/half rotation, retrograde sign, rewind determinism, pole invariance,
+  obliquity tilt, body-fixed round trip, per-body pole distinctness, rate
+  units/sign).
+- Added `Simulation.epoch_jd` to the scenario schema (default J2000,
+  `2451545.0`), threaded through `Loaded` -> `RenderOptions.epoch_jd`. Julian
+  Date is computed exactly once per frame:
+  `orientation::UniformOrientation::julian_date(epoch_jd, world.time)` — the
+  single seconds-to-Julian-Date boundary crossing in the codebase.
+- `render/earth_mask.rs`: real Natural Earth 1:110m land polygons rasterized
+  to a 180x90 packed bitmask (2025 bytes), replacing the deleted trig-based
+  fake continents. Regenerable via `tools/gen_earth_mask.py`. Tested against
+  four real-world spot checks (central Africa/Australia = land, mid-Pacific/
+  mid-Atlantic = ocean) plus a land-fraction sanity bound.
+- `render/surface.rs`: Earth (land mask + polar ice) and Jupiter (latitude
+  bands sized to real System III belt/zone ranges, plus a real longitude-
+  based elliptical Great Red Spot at -22 deg latitude that drifts westward
+  over time — not a hardcoded absolute longitude, and not a screen-space
+  decal). 5 unit tests.
+- Wired into `scene.rs`'s sphere rasterizer exactly per the spec's pipeline:
+  screen pixel -> view-space normal -> render/world space (inverse camera
+  rotation) -> simulation ecliptic space (`render_vector_to_sim`, the
+  existing Y/Z swap's own inverse) -> body-fixed (`orientation`) -> lat/lon
+  -> albedo. Gated by `QualityParams.surface_features` (off at Basic, on at
+  Standard/Advanced) so Basic stays a flat fast sphere.
+- New end-to-end integration test
+  (`earth_shows_land_like_pixels_at_standard_quality_but_not_basic` in
+  `tests/render_tests.rs`) renders an isolated single-body Earth world and
+  asserts real land-colored pixels appear on its rendered disc at Standard
+  quality and not at Basic — this exercises the full pixel pipeline, not
+  just the color functions in isolation.
+
+Known limitation, documented rather than engineered around: the per-pixel
+world-space normal is derived by inverting the camera's view rotation only.
+This is exactness for `Heliocentric`/`Geocentric`/`TopDown` representations
+(translation-only reframing) but is a minor approximation under `Synodic`/
+`Vortex`/`Helical`, which also apply a display-only rotation to positions —
+surface features under those representations may be very slightly misaligned
+in longitude. Not worth a general fix for a rare representation+surface
+combination; flagged for anyone extending this later.
+
+All checks green: `cargo fmt --check`, `cargo clippy --all-targets
+--all-features -- -D warnings`, `cargo test` (80 passed), `cargo run --
+--check`.
+
+### Not yet done (deferred, tracked in the roadmap)
+
+- Multi-star lighting (`scene.rs:272` still `.find(first star)`) — Stage D.
+- Screensaver camera still the fixed orbit — Stage G.
+- Motion-legibility equal-time trail markers (`motion_tick_count` exists in
+  `QualityParams` but nothing reads it yet) — Stage F.
+- `--quality`/`:quality`/`Q` exist and gate rendering, but no benchmark
+  harness measures the three tiers yet — Stage E.

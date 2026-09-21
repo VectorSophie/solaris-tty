@@ -33,6 +33,10 @@ pub struct Simulation {
     pub gravitational_constant: f64,
     #[serde(default = "default_softening")]
     pub softening: f64,
+    /// Julian Date that `world.time == 0` corresponds to. Defaults to J2000.0
+    /// (JD 2451545.0), the epoch IAU/NAIF rotational-element constants use.
+    #[serde(default = "default_epoch_jd")]
+    pub epoch_jd: f64,
 }
 
 fn default_dt() -> f64 {
@@ -47,6 +51,9 @@ fn default_g() -> f64 {
 fn default_softening() -> f64 {
     1e3
 }
+fn default_epoch_jd() -> f64 {
+    2_451_545.0
+}
 
 impl Default for Simulation {
     fn default() -> Self {
@@ -55,6 +62,7 @@ impl Default for Simulation {
             substeps: default_substeps(),
             gravitational_constant: default_g(),
             softening: default_softening(),
+            epoch_jd: default_epoch_jd(),
         }
     }
 }

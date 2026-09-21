@@ -14,6 +14,8 @@ pub struct Loaded {
     pub fill: String,
     pub representation: String,
     pub quality: String,
+    /// Julian Date that `world.time == 0` corresponds to (see [`orientation`](crate::render::orientation)).
+    pub epoch_jd: f64,
     pub show_labels: bool,
     pub trace_mode: String,
     pub show_on_load: bool,
@@ -163,6 +165,7 @@ fn build(scn: Scenario) -> Result<Loaded> {
         fill: scn.render.fill,
         representation: scn.render.representation,
         quality: scn.render.quality,
+        epoch_jd: scn.simulation.epoch_jd,
         show_labels: scn.render.show_labels,
         trace_mode: if scn.trace.mode.is_empty() {
             "compact".into()

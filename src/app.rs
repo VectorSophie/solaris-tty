@@ -417,6 +417,7 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
             fill,
             chrome: show_chrome,
             quality,
+            epoch_jd: render_session.options.epoch_jd,
         };
         render_session.render_scene(&world, selected);
         if !screensaver && show_chrome {

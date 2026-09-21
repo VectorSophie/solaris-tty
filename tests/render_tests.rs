@@ -44,6 +44,7 @@ fn render_to_text(fill: Fill, show_chrome: bool) -> String {
             fill,
             chrome: show_chrome,
             quality: RenderQuality::Standard,
+            epoch_jd: 2_451_545.0,
         },
     );
     fb.composite_pixels();
@@ -126,6 +127,7 @@ fn helical_and_vortex_render_differently() {
                 fill: Fill::Blocks,
                 chrome: false,
                 quality: RenderQuality::Standard,
+                epoch_jd: 2_451_545.0,
             },
         );
         fb.composite_pixels();
@@ -167,6 +169,68 @@ fn render_options_resolve_from_loaded_scenario() {
     assert_eq!(options.representation, Representation::Heliocentric);
     assert_eq!(options.fill, Fill::Blocks);
     assert!(options.chrome);
+}
+
+/// Renders Earth close-up at the given quality and returns the fg colors of
+/// every lit (non-empty) pixel on its disc, as (r,g,b) tuples.
+fn earth_closeup_pixel_colors(
+    quality: solaris_tty::render::scene::RenderQuality,
+) -> Vec<(u8, u8, u8)> {
+    use solaris_tty::render::scale::{world_to_render, ScaleMode};
+    use solaris_tty::sim::World;
+
+    let loaded = solaris_tty::scenario::from_str(SOLAR_TOML).unwrap();
+    let full_world = loaded.world;
+    let earth_body = full_world.bodies[full_world.find_body("Earth").unwrap()].clone();
+    // Isolate Earth so no other body's disc can land in the same frame and
+    // pollute the pixel-color sample; light source falls back to the origin,
+    // which is where the real Sun sits in this heliocentric frame anyway.
+    let world = World::new(
+        vec![earth_body],
+        full_world.g,
+        full_world.dt,
+        1,
+        full_world.softening,
+    );
+    let earth = 0;
+    let c = world_to_render(ScaleMode::Compressed, world.bodies[earth].pos);
+    let cam = Camera::looking_at(c + Vec3::new(0.0, 0.8, 2.2), c);
+    let options = RenderOptions {
+        scale: ScaleMode::Compressed,
+        representation: Representation::Heliocentric,
+        fill: Fill::Blocks,
+        chrome: false,
+        quality,
+        epoch_jd: 2_451_545.0,
+    };
+    let mut fb = FrameBuffer::new(120, 40);
+    let stars = solaris_tty::render::starfield::generate(0);
+    fb.clear();
+    scene::render(&mut fb, &cam, &world, earth, &stars, options);
+    fb.composite_pixels();
+    fb.dirty_iter()
+        .filter_map(|(_, _, cell)| match cell.fg {
+            crossterm::style::Color::Rgb { r, g, b } => Some((r, g, b)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn earth_shows_land_like_pixels_at_standard_quality_but_not_basic() {
+    let is_land_like = |(_, g, b): (u8, u8, u8)| (g as f32) / (b as f32).max(1.0) > 1.5;
+
+    let standard = earth_closeup_pixel_colors(solaris_tty::render::scene::RenderQuality::Standard);
+    assert!(
+        standard.iter().any(|&c| is_land_like(c)),
+        "expected at least one land-colored pixel on Earth at Standard quality"
+    );
+
+    let basic = earth_closeup_pixel_colors(solaris_tty::render::scene::RenderQuality::Basic);
+    assert!(
+        !basic.iter().any(|&c| is_land_like(c)),
+        "Basic quality should skip surface features and draw a flat sphere"
+    );
 }
 
 #[test]
@@ -222,6 +286,7 @@ fn vortex_shape_is_independent_of_trail_timestamp_spacing() {
                 fill: Fill::Blocks,
                 chrome: false,
                 quality: RenderQuality::Standard,
+                epoch_jd: 2_451_545.0,
             },
         );
         fb.composite_pixels();

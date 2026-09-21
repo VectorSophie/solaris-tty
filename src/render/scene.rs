@@ -6,13 +6,17 @@
 //! normal — a smooth shaded ball with a real terminator, not ASCII text.
 
 use crossterm::style::Color;
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat3, Mat4, Vec3, Vec4};
 
 use super::camera::Camera;
 use super::framebuffer::FrameBuffer;
-use super::scale::{render_radius, sim_vector_to_render, world_to_render, ScaleMode};
+use super::orientation::{self, UniformOrientation};
+use super::scale::{
+    render_radius, render_vector_to_sim, sim_vector_to_render, world_to_render, ScaleMode,
+};
 use super::session::RenderOptions;
 use super::starfield::Star;
+use super::surface::{self, SurfaceModel};
 use crate::sim::body::Kind;
 use crate::sim::World;
 
@@ -154,6 +158,7 @@ impl RenderQuality {
                 trail_stride: 4,
                 motion_tick_count: 0,
                 ambient_light: 0.16,
+                surface_features: false,
             },
             Self::Standard => QualityParams {
                 star_count: 500,
@@ -161,6 +166,7 @@ impl RenderQuality {
                 trail_stride: 2,
                 motion_tick_count: 8,
                 ambient_light: 0.10,
+                surface_features: true,
             },
             Self::Advanced => QualityParams {
                 star_count: 900,
@@ -168,6 +174,7 @@ impl RenderQuality {
                 trail_stride: 1,
                 motion_tick_count: 12,
                 ambient_light: 0.06,
+                surface_features: true,
             },
         }
     }
@@ -181,6 +188,9 @@ pub struct QualityParams {
     pub trail_stride: usize,
     pub motion_tick_count: usize,
     pub ambient_light: f32,
+    /// Whether to sample per-pixel surface identity (Earth land, Jupiter
+    /// bands/GRS) at all. Basic skips it for speed and draws a flat sphere.
+    pub surface_features: bool,
 }
 
 // Correct helix: the Sun drifts ~230 km/s around the galaxy and the ecliptic is
@@ -291,8 +301,10 @@ pub fn render(
         fill,
         chrome: show_chrome,
         quality,
+        epoch_jd,
     } = options;
     let params = quality.params();
+    let jd = UniformOrientation::julian_date(epoch_jd, world.time);
     let (w, h) = fb.size();
     let (wf, phf) = (w as f32, (h * 2) as f32);
     let aspect = (w as f32 / h as f32) * 0.5; // pixels are square in this layer
@@ -392,6 +404,22 @@ pub fn render(
             .truncate()
             .normalize_or_zero();
 
+        // Surface identity: sampled per-pixel from body-fixed lat/lon, never
+        // a screen-space decal. Only Earth/Jupiter have a real basis for it.
+        let surface = params
+            .surface_features
+            .then(|| SurfaceModel::for_body_name(&b.name))
+            .flatten()
+            .map(|model| {
+                let orient = match model {
+                    SurfaceModel::Earth => orientation::EARTH_ORIENTATION,
+                    SurfaceModel::Jupiter => orientation::JUPITER_ORIENTATION,
+                };
+                (model, orient)
+            });
+        // Camera-view -> render/world space (inverse of a pure rotation = transpose).
+        let view_rot = Mat3::from_mat4(cam.view());
+
         let x0 = (cx - rx).floor() as i32;
         let x1 = (cx + rx).ceil() as i32;
         let y0 = (cy - ry).floor() as i32;
@@ -423,7 +451,17 @@ pub fn render(
                             let s = (params.ambient_light
                                 + (1.0 - params.ambient_light) * normal.dot(light_view).max(0.0))
                             .clamp(0.0, 1.0);
-                            scale(base, s)
+                            let pixel_base = match &surface {
+                                Some((model, orient)) => {
+                                    let sim_normal =
+                                        render_vector_to_sim(view_rot.transpose() * normal);
+                                    let body_fixed = orient.body_fixed_direction(jd, sim_normal);
+                                    let (lat, lon) = UniformOrientation::lat_lon_deg(body_fixed);
+                                    surface::albedo(*model, lat, lon, jd)
+                                }
+                                None => base,
+                            };
+                            scale(pixel_base, s)
                         };
                         fb.write_pixel(px, py, color, iz);
                     }
@@ -450,13 +488,24 @@ pub fn render(
                             continue;
                         }
                         let nz = (1.0 - r2).max(0.0).sqrt();
-                        let bright = if emissive {
-                            (0.5 + 0.5 * nz).clamp(0.0, 1.0)
+                        let (bright, cell_base) = if emissive {
+                            ((0.5 + 0.5 * nz).clamp(0.0, 1.0), base)
                         } else {
                             let normal = Vec3::new(nx, -ny, nz);
-                            (params.ambient_light
+                            let s = (params.ambient_light
                                 + (1.0 - params.ambient_light) * normal.dot(light_view).max(0.0))
-                            .clamp(0.0, 1.0)
+                            .clamp(0.0, 1.0);
+                            let cell_base = match &surface {
+                                Some((model, orient)) => {
+                                    let sim_normal =
+                                        render_vector_to_sim(view_rot.transpose() * normal);
+                                    let body_fixed = orient.body_fixed_direction(jd, sim_normal);
+                                    let (lat, lon) = UniformOrientation::lat_lon_deg(body_fixed);
+                                    surface::albedo(*model, lat, lon, jd)
+                                }
+                                None => base,
+                            };
+                            (s, cell_base)
                         };
                         let ch = match fill {
                             Fill::Ascii => ramp_glyph(bright),
@@ -476,7 +525,7 @@ pub fn render(
                                 cxi as u16,
                                 cyi as u16,
                                 &ch.to_string(),
-                                scale(base, bright),
+                                scale(cell_base, bright),
                                 Color::Reset,
                             );
                         }

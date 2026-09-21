@@ -69,6 +69,12 @@ pub fn sim_vector_to_render(vector: [f64; 3]) -> Vec3 {
     Vec3::new(vector[0] as f32, vector[2] as f32, vector[1] as f32)
 }
 
+/// Inverse of [`sim_vector_to_render`]: a render-space direction back to
+/// simulation-space (ecliptic, Z = north). The Y/Z swap is its own inverse.
+pub fn render_vector_to_sim(v: Vec3) -> Vec3 {
+    Vec3::new(v.x, v.z, v.y)
+}
+
 /// Map a world position (m) to render space under `mode`.
 pub fn world_to_render(mode: ScaleMode, pos: [f64; 3]) -> Vec3 {
     let p = sim_point_to_render(pos);
