@@ -233,6 +233,60 @@ fn earth_shows_land_like_pixels_at_standard_quality_but_not_basic() {
     );
 }
 
+/// Sum of pixel luminance on a planet-only world lit by `star_positions`
+/// (each a sim-space [x,y,z] in metres), viewed edge-on so a star's own
+/// hemisphere and its opposite are both visible.
+fn planet_disc_luminance(star_positions: &[[f64; 3]]) -> f32 {
+    use solaris_tty::render::scale::{world_to_render, ScaleMode};
+    use solaris_tty::sim::body::{Body, Kind};
+    use solaris_tty::sim::World;
+
+    let mut bodies = vec![Body::new("Rock", Kind::Planet, 5.97e24, 6.37e6)];
+    for (i, pos) in star_positions.iter().enumerate() {
+        let mut star = Body::new(format!("Star{i}"), Kind::Star, 1.989e30, 6.96e8);
+        star.pos = *pos;
+        bodies.push(star);
+    }
+    let world = World::new(bodies, 6.674e-11, 3600.0, 1, 1e3);
+    let center = world_to_render(ScaleMode::Compressed, world.bodies[0].pos);
+    // Looking along -Z at the planet: render X (sim X) spans left/right of
+    // view, so stars placed on the sim X-axis light opposite screen halves.
+    let cam = Camera::looking_at(center + Vec3::new(0.0, 0.3, 2.2), center);
+    let options = RenderOptions {
+        scale: ScaleMode::Compressed,
+        representation: Representation::Heliocentric,
+        fill: Fill::Blocks,
+        chrome: false,
+        quality: solaris_tty::render::scene::RenderQuality::Standard,
+        epoch_jd: 2_451_545.0,
+    };
+    let mut fb = FrameBuffer::new(120, 40);
+    let stars = solaris_tty::render::starfield::generate(0);
+    fb.clear();
+    scene::render(&mut fb, &cam, &world, 0, &stars, options);
+    fb.composite_pixels();
+    fb.dirty_iter()
+        .filter_map(|(_, _, cell)| match cell.fg {
+            crossterm::style::Color::Rgb { r, g, b } => Some(r as f32 + g as f32 + b as f32),
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn second_star_measurably_brightens_a_binary_lit_planet() {
+    use solaris_tty::sim::units::AU;
+
+    let one_star = planet_disc_luminance(&[[AU, 0.0, 0.0]]);
+    // A second star on the opposite side lights the hemisphere the first
+    // star leaves dark -- total disc luminance must go up, not stay flat.
+    let two_stars = planet_disc_luminance(&[[AU, 0.0, 0.0], [-AU, 0.0, 0.0]]);
+    assert!(
+        two_stars > one_star * 1.05,
+        "second star should measurably brighten the disc: one={one_star} two={two_stars}"
+    );
+}
+
 #[test]
 fn render_sessions_are_deterministic_for_equal_inputs() {
     use solaris_tty::render::session::{RenderOptions, RenderSession};

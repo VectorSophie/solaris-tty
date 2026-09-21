@@ -240,6 +240,55 @@ fn drift_offset(rep: Representation, sample: f64, newest: f64) -> Vec3 {
     }
 }
 
+/// Per-star (view-space light direction, normalized weight) pairs lighting
+/// `lit_pos`/`lit_center_render`, weighted by physical (simulation-space,
+/// metres) inverse-square distance -- never the compressed render-space
+/// distance, which would make a light's falloff depend on the display
+/// scale mode. Weights sum to 1 so a single star reduces to the old
+/// unweighted `max(N.L, 0)` term. Bodies with no luminous stars in the
+/// scene (or that unluckily coincide with one) get an empty list, which the
+/// caller treats as "fully ambient, no diffuse contribution".
+///
+/// ponytail: all stars are equally luminous (no per-body `light_intensity`
+/// field) -- add one if a scenario ever needs unequal-brightness multi-star
+/// lighting; the binary scenario this fixes has two comparable stars.
+fn weighted_lights(
+    world: &World,
+    mode: ScaleMode,
+    rep: Representation,
+    ref_cur: Option<[f64; 3]>,
+    cam: &Camera,
+    lit_pos: [f64; 3],
+    lit_center_render: Vec3,
+) -> Vec<(Vec3, f32)> {
+    let mut raw: Vec<(Vec3, f64)> = world
+        .bodies
+        .iter()
+        .filter(|s| s.kind == Kind::Star)
+        .filter_map(|star| {
+            let dx = star.pos[0] - lit_pos[0];
+            let dy = star.pos[1] - lit_pos[1];
+            let dz = star.pos[2] - lit_pos[2];
+            let dist2 = (dx * dx + dy * dy + dz * dz).max(1.0); // guard self-lit stars
+            let star_render = world_to_render(mode, frame_world(rep, star.pos, ref_cur));
+            let light_world = (star_render - lit_center_render).normalize_or_zero();
+            let light_view = (cam.view()
+                * Vec4::new(light_world.x, light_world.y, light_world.z, 0.0))
+            .truncate()
+            .normalize_or_zero();
+            (light_view != Vec3::ZERO).then_some((light_view, 1.0 / dist2))
+        })
+        .collect();
+    let total: f64 = raw.iter().map(|(_, w)| *w).sum();
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    for (_, w) in &mut raw {
+        *w /= total;
+    }
+    raw.into_iter().map(|(v, w)| (v, w as f32)).collect()
+}
+
 /// Reference body index for representations that re-center or rotate on a body.
 fn reference_index(rep: Representation, world: &World, selected: usize) -> Option<usize> {
     match rep {
@@ -313,13 +362,6 @@ pub fn render(
     // Representation framing: reference body (if any) and its current position.
     let ref_idx = reference_index(rep, world, selected);
     let ref_cur = ref_idx.map(|i| world.bodies[i].pos);
-    // Light source = the Sun's framed render position (origin in most frames).
-    let sun_render = world
-        .bodies
-        .iter()
-        .find(|b| b.kind == Kind::Star)
-        .map(|s| world_to_render(mode, frame_world(rep, s.pos, ref_cur)))
-        .unwrap_or(Vec3::ZERO);
 
     // --- starfield (into the pixel layer, at infinity) ---
     for s in stars {
@@ -399,10 +441,13 @@ pub fn render(
 
         let base = body_color(&b.name, b.kind);
         let emissive = b.kind == Kind::Star;
-        let light_world = (sun_render - center).normalize_or_zero();
-        let light_view = (cam.view() * Vec4::new(light_world.x, light_world.y, light_world.z, 0.0))
-            .truncate()
-            .normalize_or_zero();
+        let lights = weighted_lights(world, mode, rep, ref_cur, cam, b.pos, center);
+        let diffuse = |normal: Vec3| -> f32 {
+            lights
+                .iter()
+                .map(|(l, w)| w * normal.dot(*l).max(0.0))
+                .sum()
+        };
 
         // Surface identity: sampled per-pixel from body-fixed lat/lon, never
         // a screen-space decal. Only Earth/Jupiter have a real basis for it.
@@ -449,7 +494,7 @@ pub fn render(
                         } else {
                             let normal = Vec3::new(nx, -ny, nz); // screen y is down
                             let s = (params.ambient_light
-                                + (1.0 - params.ambient_light) * normal.dot(light_view).max(0.0))
+                                + (1.0 - params.ambient_light) * diffuse(normal))
                             .clamp(0.0, 1.0);
                             let pixel_base = match &surface {
                                 Some((model, orient)) => {
@@ -493,7 +538,7 @@ pub fn render(
                         } else {
                             let normal = Vec3::new(nx, -ny, nz);
                             let s = (params.ambient_light
-                                + (1.0 - params.ambient_light) * normal.dot(light_view).max(0.0))
+                                + (1.0 - params.ambient_light) * diffuse(normal))
                             .clamp(0.0, 1.0);
                             let cell_base = match &surface {
                                 Some((model, orient)) => {

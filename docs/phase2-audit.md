@@ -249,9 +249,28 @@ All checks green: `cargo fmt --check`, `cargo clippy --all-targets
 --all-features -- -D warnings`, `cargo test` (80 passed), `cargo run --
 --check`.
 
+## Stage D: multi-star lighting (done)
+
+`scene.rs` no longer picks the first `Kind::Star` and stops. `weighted_lights`
+now sums a Lambertian term per star, weighted by physical (simulation-space,
+metres) inverse-square distance — never the compressed render-space
+distance, which would make brightness depend on the display scale mode.
+Weights are normalized to sum to 1, so a single-star scene reduces exactly
+to the old `max(N.L, 0)` term (no regression for every non-binary scenario).
+A body with no luminous stars in view is fully ambient rather than
+crashing or defaulting to a fake light at the origin.
+
+ponytail: all stars are equal brightness (no per-body `light_intensity`
+field) — the binary scenario's two comparable-mass suns don't need one; add
+it if an unequal-brightness multi-star scenario shows up.
+
+New test `second_star_measurably_brightens_a_binary_lit_planet`: a synthetic
+planet lit by one star, then by two stars on opposite sides, asserts total
+disc luminance increases by more than 5% — the mandatory "second star must
+measurably affect lighting" check from the spec.
+
 ### Not yet done (deferred, tracked in the roadmap)
 
-- Multi-star lighting (`scene.rs:272` still `.find(first star)`) — Stage D.
 - Screensaver camera still the fixed orbit — Stage G.
 - Motion-legibility equal-time trail markers (`motion_tick_count` exists in
   `QualityParams` but nothing reads it yet) — Stage F.
