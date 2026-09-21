@@ -5,6 +5,8 @@
 //! solid colour pixels whose brightness comes from a lit screen-space sphere
 //! normal — a smooth shaded ball with a real terminator, not ASCII text.
 
+use std::collections::VecDeque;
+
 use crossterm::style::Color;
 use glam::{Mat3, Mat4, Vec3, Vec4};
 
@@ -240,6 +242,49 @@ fn drift_offset(rep: Representation, sample: f64, newest: f64) -> Vec3 {
     }
 }
 
+/// Position interpolated from a (oldest -> newest) trail at `target_time`.
+/// `None` only for an empty trail; times outside the recorded span clamp to
+/// the nearest end.
+fn interpolate_trail_at(trail: &VecDeque<([f64; 3], f64)>, target_time: f64) -> Option<[f64; 3]> {
+    let &(first_pos, first_t) = trail.front()?;
+    if target_time <= first_t {
+        return Some(first_pos);
+    }
+    let mut prev = (first_pos, first_t);
+    for &(pos, t) in trail.iter() {
+        if t >= target_time {
+            let (p0, t0) = prev;
+            let (p1, t1) = (pos, t);
+            let frac = if (t1 - t0).abs() < 1e-9 {
+                0.0
+            } else {
+                (target_time - t0) / (t1 - t0)
+            };
+            return Some(std::array::from_fn(|k| p0[k] + (p1[k] - p0[k]) * frac));
+        }
+        prev = (pos, t);
+    }
+    Some(prev.0)
+}
+
+/// Equally spaced target times across a trail's recorded span, for the
+/// equal-simulation-time motion markers below: their spacing directly
+/// encodes orbital speed (closer together near periapsis, farther apart
+/// near apoapsis) independent of how densely samples were recorded.
+fn equal_time_targets(trail: &VecDeque<([f64; 3], f64)>, count: usize) -> Vec<f64> {
+    if count == 0 || trail.len() < 2 {
+        return Vec::new();
+    }
+    let t0 = trail.front().unwrap().1;
+    let t1 = trail.back().unwrap().1;
+    if t1 <= t0 {
+        return Vec::new();
+    }
+    (1..=count)
+        .map(|k| t0 + (t1 - t0) * k as f64 / (count as f64 + 1.0))
+        .collect()
+}
+
 /// Per-star (view-space light direction, normalized weight) pairs lighting
 /// `lit_pos`/`lit_center_render`, weighted by physical (simulation-space,
 /// metres) inverse-square distance -- never the compressed render-space
@@ -399,6 +444,31 @@ pub fn render(
             rp += drift_offset(rep, i as f64, (n - 1) as f64);
             if let Some((px, py, iz)) = project(&mvp, rp, wf, phf) {
                 fb.plot_braille((px * 2.0) as i32, (py * 2.0) as i32, iz, col);
+            }
+        }
+    }
+
+    // --- equal-simulation-time motion markers: speed made visible. Skipped
+    // for Helical/Vortex, whose drift_offset displacement is keyed to
+    // integer trail-sample age rather than real time -- these interpolated
+    // points don't have one. The spec prefers a wide, undecorated
+    // composition for those views anyway. ---
+    if params.motion_tick_count > 0
+        && !matches!(rep, Representation::Helical | Representation::Vortex)
+    {
+        for b in &world.bodies {
+            let bright = body_color(&b.name, b.kind);
+            for target_time in equal_time_targets(&b.trail, params.motion_tick_count) {
+                let Some(pos) = interpolate_trail_at(&b.trail, target_time) else {
+                    continue;
+                };
+                let ref_at = ref_idx
+                    .and_then(|ri| interpolate_trail_at(&world.bodies[ri].trail, target_time))
+                    .or(ref_cur);
+                let rp = world_to_render(mode, frame_world(rep, pos, ref_at));
+                if let Some((px, py, iz)) = project(&mvp, rp, wf, phf) {
+                    fb.plot_braille((px * 2.0) as i32, (py * 2.0) as i32, iz, bright);
+                }
             }
         }
     }
@@ -742,7 +812,10 @@ fn dim(c: Color) -> Color {
 
 #[cfg(test)]
 mod tests {
-    use super::{drift_offset, representation_axis, Representation};
+    use super::{
+        drift_offset, equal_time_targets, interpolate_trail_at, representation_axis, Representation,
+    };
+    use std::collections::VecDeque;
 
     fn lateral_length(offset: glam::Vec3, axis: glam::Vec3) -> f32 {
         (offset - axis * offset.dot(axis)).length()
@@ -773,5 +846,89 @@ mod tests {
 
         assert!((0.30..0.34).contains(&near), "near radius = {near}");
         assert!((1.13..1.15).contains(&far), "far radius = {far}");
+    }
+
+    #[test]
+    fn equal_time_targets_are_evenly_spaced_in_time_not_index() {
+        // Irregular recording intervals: targets must still land at even
+        // fractions of the real time span, independent of sample density.
+        let trail: VecDeque<([f64; 3], f64)> = [(0.0, 0.0), (1.0, 5.0), (2.0, 6.0), (3.0, 100.0)]
+            .into_iter()
+            .map(|(x, t)| ([x, 0.0, 0.0], t))
+            .collect();
+        let targets = equal_time_targets(&trail, 3);
+        assert_eq!(targets.len(), 3);
+        assert!((targets[0] - 25.0).abs() < 1e-9, "{targets:?}");
+        assert!((targets[1] - 50.0).abs() < 1e-9, "{targets:?}");
+        assert!((targets[2] - 75.0).abs() < 1e-9, "{targets:?}");
+    }
+
+    #[test]
+    fn interpolate_trail_at_linearly_blends_bracketing_samples() {
+        let trail: VecDeque<([f64; 3], f64)> =
+            VecDeque::from([([0.0, 0.0, 0.0], 0.0), ([10.0, 0.0, 0.0], 10.0)]);
+        let mid = interpolate_trail_at(&trail, 4.0).unwrap();
+        assert!((mid[0] - 4.0).abs() < 1e-9, "{mid:?}");
+    }
+
+    /// Kepler's second law made visible: equal-simulation-time markers must
+    /// sit farther apart (in space) near periapsis than near apoapsis,
+    /// since orbital speed peaks at periapsis.
+    #[test]
+    fn equal_time_marker_spacing_is_wider_at_periapsis_than_apoapsis() {
+        let loaded = crate::scenario::from_str(crate::SOLAR_TOML).unwrap();
+        let mut world = loaded.world;
+        let mercury = world.find_body("Mercury").unwrap();
+        // Coarsen for test speed -- shape of the orbit doesn't need the
+        // scenario's fine integration substeps, just samples dense enough
+        // to bracket periapsis/apoapsis.
+        world.dt = 3600.0;
+        world.substeps = 1;
+
+        // Advance a bit over one full Mercury year, recording every step so
+        // the trail densely covers periapsis and apoapsis alike.
+        let mercury_year_steps = (88.0 * 86_400.0 / world.dt).ceil() as usize;
+        for _ in 0..mercury_year_steps {
+            world.advance();
+            world.record_trails(mercury_year_steps + 10);
+        }
+        let trail = &world.bodies[mercury].trail;
+        assert!(
+            trail.len() > 100,
+            "expected a dense trail, got {}",
+            trail.len()
+        );
+
+        // Find the recorded times of min (periapsis) and max (apoapsis)
+        // heliocentric distance.
+        let dist = |p: &[f64; 3]| (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        let (peri_t, apo_t) = {
+            let mut peri = (f64::MAX, 0.0);
+            let mut apo = (f64::MIN, 0.0);
+            for &(p, t) in trail.iter() {
+                let d = dist(&p);
+                if d < peri.0 {
+                    peri = (d, t);
+                }
+                if d > apo.0 {
+                    apo = (d, t);
+                }
+            }
+            (peri.1, apo.1)
+        };
+
+        let dt = 3600.0; // 1-hour half-step either side of each event
+        let spacing_near = |center_t: f64| {
+            let a = interpolate_trail_at(trail, center_t - dt).unwrap();
+            let b = interpolate_trail_at(trail, center_t + dt).unwrap();
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+        };
+
+        let peri_spacing = spacing_near(peri_t);
+        let apo_spacing = spacing_near(apo_t);
+        assert!(
+            peri_spacing > apo_spacing,
+            "periapsis spacing {peri_spacing} should exceed apoapsis spacing {apo_spacing}"
+        );
     }
 }

@@ -269,6 +269,34 @@ planet lit by one star, then by two stars on opposite sides, asserts total
 disc luminance increases by more than 5% — the mandatory "second star must
 measurably affect lighting" check from the spec.
 
+## Stage F: equal-simulation-time motion markers (done)
+
+`QualityParams.motion_tick_count` existed but nothing read it. Added
+`equal_time_targets`/`interpolate_trail_at` (pure functions over a body's
+`(pos, time)` trail) and a render pass that plots a bright marker at N
+equally-*time*-spaced points across each body's recorded trail span —
+Kepler's second law made visible: markers land farther apart near periapsis
+(faster) and closer together near apoapsis (slower), independent of how
+densely trail samples happen to be recorded.
+
+Skipped for `Helical`/`Vortex`: their `drift_offset` displacement is keyed
+to integer trail-sample *index* age (a deliberate pre-existing design so the
+timestep can change without stretching the corkscrew), and an interpolated
+marker between two samples doesn't have a well-defined index. The spec
+already prefers a wide, undecorated composition for those views, so this
+isn't a real loss — documented in code rather than engineered around.
+
+Tests: `equal_time_targets_are_evenly_spaced_in_time_not_index` (targets
+land at even time fractions regardless of irregular recording intervals),
+`interpolate_trail_at_linearly_blends_bracketing_samples`, and the mandatory
+spec test `equal_time_marker_spacing_is_wider_at_periapsis_than_apoapsis`
+(built from Mercury's real e=0.206 orbit in `SOLAR_TOML`). That last test
+initially took 95s because it inherited the scenario's fine integration
+settings (dt=300s, 240 substeps) for a debug-build O(n^2) sim it didn't
+need — coarsened to dt=3600s/1 substep for the test only, dropping it to
+~0.04s with no change to what it verifies (orbit shape, not integration
+precision).
+
 ### Not yet done (deferred, tracked in the roadmap)
 
 - Screensaver camera still the fixed orbit — Stage G.
