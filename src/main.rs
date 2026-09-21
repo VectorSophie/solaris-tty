@@ -18,6 +18,9 @@ fn main() -> Result<()> {
     if flags.contains(&"--bench") {
         return bench();
     }
+    if flags.contains(&"--bench-render") {
+        return bench_render();
+    }
     if flags.contains(&"--frame") {
         return frame();
     }
@@ -246,5 +249,79 @@ fn bench() -> Result<()> {
         "  energy drift over run = {:+.6}%",
         world.energy_drift_pct()
     );
+    Ok(())
+}
+
+/// Render-cost benchmark: physics step time, scene-draw time, and
+/// framebuffer-composition time, kept separate since they have different
+/// costs and different quality-level sensitivity. Covers the spec's
+/// required cases: solar at all three qualities, plus jupiter/binary/vortex
+/// at Advanced (the priciest quality, most likely to expose a slow path).
+fn bench_render() -> Result<()> {
+    use std::time::Instant;
+
+    use glam::Vec3;
+    use solaris_tty::render::scene::{self, RenderQuality};
+    use solaris_tty::render::session::RenderOptions;
+    use solaris_tty::render::{camera::Camera, starfield, FrameBuffer};
+
+    let cases: &[(&str, RenderQuality)] = &[
+        ("solar", RenderQuality::Basic),
+        ("solar", RenderQuality::Standard),
+        ("solar", RenderQuality::Advanced),
+        ("jupiter", RenderQuality::Advanced),
+        ("binary", RenderQuality::Advanced),
+        ("vortex", RenderQuality::Advanced),
+    ];
+    const FRAMES: u32 = 200;
+
+    println!(
+        "{:<10} {:<10} {:>12} {:>12} {:>12}",
+        "scene", "quality", "physics/f", "draw/f", "composite/f"
+    );
+    for &(scene_name, quality) in cases {
+        let loaded = solaris_tty::scenario::load_builtin(scene_name)?;
+        let mut options = RenderOptions::from_loaded(&loaded);
+        options.quality = quality;
+        let mut world = loaded.world;
+        for _ in 0..220 {
+            world.advance();
+            world.record_trails(loaded.trail_length);
+        }
+
+        let physics_t = Instant::now();
+        for _ in 0..FRAMES {
+            world.advance();
+        }
+        let physics_per_frame = physics_t.elapsed().as_secs_f64() / FRAMES as f64;
+
+        let stars = starfield::generate(quality.params().star_count);
+        let cam = Camera::looking_at_origin(Vec3::new(0.0, 16.0, 11.0));
+        let mut fb = FrameBuffer::new(120, 40);
+        let selected = world.find_body("Earth").unwrap_or(0);
+
+        let draw_t = Instant::now();
+        for _ in 0..FRAMES {
+            fb.clear();
+            scene::render(&mut fb, &cam, &world, selected, &stars, options);
+        }
+        let draw_per_frame = draw_t.elapsed().as_secs_f64() / FRAMES as f64;
+
+        let composite_t = Instant::now();
+        for _ in 0..FRAMES {
+            fb.composite_pixels();
+            fb.composite_braille();
+        }
+        let composite_per_frame = composite_t.elapsed().as_secs_f64() / FRAMES as f64;
+
+        println!(
+            "{:<10} {:<10} {:>10.3}ms {:>10.3}ms {:>10.3}ms",
+            scene_name,
+            quality.name(),
+            physics_per_frame * 1e3,
+            draw_per_frame * 1e3,
+            composite_per_frame * 1e3,
+        );
+    }
     Ok(())
 }

@@ -321,11 +321,31 @@ produce bit-identical camera poses (determinism), and no single frame-to-
 frame camera step exceeds a bounded distance across a shot transition (no
 hard cuts).
 
+## Stage E: quality benchmark harness (done)
+
+Added `--bench-render`, separate from the existing physics-only `--bench`.
+Measures the three costs the spec asks to be kept apart -- physics-step
+time, scene-draw time, framebuffer-composition time -- across the required
+cases (solar at Basic/Standard/Advanced, jupiter/binary/vortex at Advanced).
+Sample run on this machine:
+
+```
+scene      quality       physics/f       draw/f  composite/f
+solar      basic           3.697ms      0.520ms      0.080ms
+solar      standard        3.681ms      0.898ms      0.080ms
+solar      advanced        3.787ms      1.391ms      0.082ms
+jupiter    advanced        0.134ms      0.433ms      0.077ms
+binary     advanced        0.089ms      0.320ms      0.077ms
+vortex     advanced        3.693ms      1.814ms      0.083ms
+```
+
+Confirms quality is doing real work: draw time on `solar` scales ~2.7x from
+Basic to Advanced (ring segments, trail density, surface sampling), while
+physics time is flat across quality levels for the same scene -- exactly the
+spec's requirement that quality never touches physics.
+
 ### Not yet done (deferred, tracked in the roadmap)
 
-- Quality benchmark harness (Stage E) — `--quality` exists and measurably
-  changes rendering, but nothing yet times Basic/Standard/Advanced against
-  each other.
 - Headless snapshot/export beyond the existing `--frame`/`--record` (Stage H).
 - Solar-system richness: Triton, Ceres/Vesta, a stylized asteroid belt
   (Stage I).
