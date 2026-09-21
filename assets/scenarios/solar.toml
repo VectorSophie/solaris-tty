@@ -155,6 +155,28 @@ inclination = 1.79
 about = "Outer Mars moon; tiny, lumpy, and smooth-surfaced"
 
 [[bodies]]
+name = "Ceres"
+kind = "planet"
+parent = "Sun"
+mass = 9.3835e20
+radius = 4.697e5
+distance = 4.1424e11
+eccentricity = 0.0760090291
+inclination = 10.593
+about = "Largest main-belt body; the only dwarf planet inside Neptune's orbit"
+
+[[bodies]]
+name = "Vesta"
+kind = "planet"
+parent = "Sun"
+mass = 2.590271e20
+radius = 2.627e5
+distance = 3.5326e11
+eccentricity = 0.088721
+inclination = 7.14043
+about = "Second most massive main-belt asteroid; differentiated, with a crust and mantle"
+
+[[bodies]]
 name = "Jupiter"
 kind = "planet"
 parent = "Sun"
@@ -280,3 +302,14 @@ axial_tilt = 28.32
 rotation_hours = 16.11
 glyph = "N"
 about = "Windiest planet; farthest major world from the Sun"
+
+[[bodies]]
+name = "Triton"
+kind = "moon"
+parent = "Neptune"
+mass = 2.14e22
+radius = 1.3534e6
+distance = 3.54759e8
+eccentricity = 0.000016
+inclination = 156.885
+about = "Retrograde orbit -- almost certainly a captured Kuiper Belt object"

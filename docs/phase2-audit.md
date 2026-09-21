@@ -371,8 +371,34 @@ produce non-empty, correctly-shaped output) and
   adding).
 - `export` (mp4/gif) — long-term per the spec, needs `.png`/frame-sequence
   work first.
-- Solar-system richness: Triton, Ceres/Vesta, a stylized asteroid belt
-  (Stage I).
+
+## Stage I: Solar-system richness (partial, done)
+
+Added the two bodies the spec names as "strong candidates":
+
+- **Triton**: real orbital elements (a=354,759 km, e=0.000016, i=156.885
+  deg relative to Neptune's equator — retrograde). New test
+  `triton_orbits_neptune_retrograde` computes its actual osculating elements
+  from the loaded scenario and asserts inclination exceeds 90 degrees and
+  it's bound to Neptune specifically (not the Sun) — this is the whole
+  scientific point of adding it, not just "a body exists named Triton".
+- **Ceres and Vesta**: real orbital elements (a/e/i, mass, radius) as full
+  heliocentric bodies between Mars and Jupiter, where they physically
+  belong.
+
+`solar_toml_parses_and_has_expected_bodies` updated from 17 to 20 bodies;
+energy conservation and all other scenario tests still pass unchanged
+(3 more O(n^2) gravity pairs on a body count this small is immaterial).
+
+**Deliberately not implemented: the stylized asteroid belt.** The spec
+itself hedges this as a "potential" feature, explicitly warns against
+"thousands of mutually gravitating asteroid Bodies," and says "do not
+implement all by reflex." A correct version needs to be a visual-only,
+non-gravitating particle system (analytic Kepler propagation, not O(n^2)
+World.bodies) with a realistic semi-major-axis/eccentricity distribution
+and Kirkwood gaps researched properly -- a genuinely new subsystem, not an
+extension of anything built this session. Given everything else landed,
+this is left as explicitly deferred rather than rushed.
 - Motion-legibility equal-time trail markers (`motion_tick_count` exists in
   `QualityParams` but nothing reads it yet) — Stage F.
 - `--quality`/`:quality`/`Q` exist and gate rendering, but no benchmark

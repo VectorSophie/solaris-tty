@@ -9,7 +9,11 @@ use solaris_tty::SOLAR_TOML;
 fn solar_toml_parses_and_has_expected_bodies() {
     let loaded = solaris_tty::scenario::from_str(SOLAR_TOML).expect("parse solar.toml");
     let w = &loaded.world;
-    assert_eq!(w.bodies.len(), 17, "Sun + 8 planets + 8 moons");
+    assert_eq!(
+        w.bodies.len(),
+        20,
+        "Sun + 8 planets + 8 moons + Ceres + Vesta + Triton"
+    );
     // Spot-check Earth's mass survived the round trip.
     let earth = w.find_body("Earth").expect("Earth present");
     assert!((w.bodies[earth].mass - 5.9722e24).abs() < 1e20);
@@ -295,6 +299,30 @@ fn jupiter_has_bound_galilean_moons() {
         w.pair_mu(io, jup),
     );
     assert_eq!(e.class, Class::Bound, "Io should be bound to Jupiter");
+}
+
+#[test]
+fn triton_orbits_neptune_retrograde() {
+    use solaris_tty::sim::orbit::{elements, Class};
+    let w = &solaris_tty::scenario::from_str(SOLAR_TOML).unwrap().world;
+    let triton = w.find_body("Triton").unwrap();
+    let neptune = w.orbital_reference(triton).unwrap();
+    assert_eq!(
+        w.bodies[neptune].name, "Neptune",
+        "Triton's parent must be Neptune, not the Sun"
+    );
+    let e = elements(
+        &w.bodies[triton],
+        w.bodies[neptune].pos,
+        w.bodies[neptune].vel,
+        w.pair_mu(triton, neptune),
+    );
+    assert_eq!(e.class, Class::Bound, "Triton should be bound to Neptune");
+    assert!(
+        e.inclination > std::f64::consts::FRAC_PI_2,
+        "Triton's inclination ({} rad) should exceed 90 deg -- it's retrograde",
+        e.inclination
+    );
 }
 
 #[test]
