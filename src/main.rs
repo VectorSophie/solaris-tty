@@ -24,6 +24,10 @@ fn main() -> Result<()> {
     if flags.contains(&"--frame") {
         return frame();
     }
+    if flags.get(1) == Some(&"snapshot") {
+        let path = flags.get(2).copied().unwrap_or("solaris.txt");
+        return snapshot(path);
+    }
     if let Some(pos) = flags.iter().position(|f| *f == "--record") {
         let path = flags.get(pos + 1).copied().unwrap_or("solaris.cast");
         return record(path);
@@ -220,6 +224,69 @@ fn frame() -> Result<()> {
     let mut session = RenderSession::new(120, 40, cam, options, 500);
     print!("{}", session.render_text(&world, selected));
 
+    Ok(())
+}
+
+/// Headless deterministic snapshot to a file: `snapshot <path> [scene=<name>]
+/// [focus=<Body>] [quality=<level>] [scale/representation/fill flags]`.
+/// Format is chosen by extension: `.txt` (plain grid) or `.ansi` (colored
+/// terminal escape sequences, playable with `cat file.ansi`). `.png` needs
+/// an image-encoding dependency this crate doesn't have yet -- deferred.
+fn snapshot(path: &str) -> Result<()> {
+    use glam::Vec3;
+    use solaris_tty::render::scale::{world_to_render, ScaleMode};
+    use solaris_tty::render::scene::{Fill, Representation};
+    use solaris_tty::render::session::{RenderOptions, RenderSession};
+    use solaris_tty::render::Camera;
+
+    let is_ansi = path.ends_with(".ansi");
+    if !is_ansi && !path.ends_with(".txt") {
+        anyhow::bail!("snapshot: unsupported extension for '{path}' (use .txt or .ansi)");
+    }
+
+    let scene_name = std::env::args()
+        .find_map(|a| a.strip_prefix("scene=").map(String::from))
+        .unwrap_or_else(|| "solar".into());
+    let mut loaded = solaris_tty::scenario::load_builtin(&scene_name)?;
+    if let Some(q) = std::env::args().find_map(|a| a.strip_prefix("quality=").map(String::from)) {
+        loaded.quality = q;
+    }
+    let mut options = RenderOptions::from_loaded(&loaded);
+    for argument in std::env::args() {
+        if let Some(scale) = ScaleMode::from_name(&argument) {
+            options.scale = scale;
+        }
+        if let Some(representation) = Representation::from_name(&argument) {
+            options.representation = representation;
+        }
+        if let Some(fill) = Fill::from_name(&argument) {
+            options.fill = fill;
+        }
+    }
+    let mut world = loaded.world;
+    for _ in 0..220 {
+        world.advance();
+        world.record_trails(loaded.trail_length);
+    }
+    let focus = std::env::args().find_map(|a| a.strip_prefix("focus=").map(String::from));
+    let cam = match focus.as_deref().and_then(|n| world.find_body(n)) {
+        Some(i) => {
+            let c = world_to_render(options.scale, world.bodies[i].pos);
+            Camera::looking_at(c + Vec3::new(0.0, 0.8, 2.2), c)
+        }
+        None => Camera::looking_at_origin(Vec3::new(0.0, 16.0, 11.0)),
+    };
+    let selected = world.find_body("Earth").unwrap_or(1);
+    let star_count = options.quality.params().star_count;
+    let mut session = RenderSession::new(120, 40, cam, options, star_count);
+    session.render_scene(&world, selected);
+    let out = if is_ansi {
+        session.framebuffer().to_ansi()
+    } else {
+        session.framebuffer().to_text()
+    };
+    std::fs::write(path, out)?;
+    println!("wrote snapshot to {path}");
     Ok(())
 }
 

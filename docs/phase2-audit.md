@@ -344,9 +344,33 @@ Basic to Advanced (ring segments, trail density, surface sampling), while
 physics time is flat across quality levels for the same scene -- exactly the
 spec's requirement that quality never touches physics.
 
+## Stage H: headless snapshot (partial, done)
+
+Added `solaris-tty snapshot <path> [scene=][focus=][quality=][scale/
+representation/fill flags]`, extending `RenderSession` (kept as the shared
+boundary, no competing abstraction) rather than replacing it. Format is
+chosen by extension: `.txt` (plain grid, via the existing `to_text()`) or
+`.ansi` (colored escape sequences, via the existing `to_ansi()` used by
+`--record`) — both zero new dependencies.
+
+`.png` is explicitly NOT implemented: this crate has no image-encoding
+dependency (`Cargo.toml` has `glam`/`crossterm`/`serde`/`toml`/`anyhow`
+only), and generating a raster image from scratch isn't a reasonable ask —
+it needs a real crate (e.g. `image`), which is a dependency decision for
+the user to make, not one to add silently. `snapshot foo.png` fails with a
+clear error naming the supported extensions instead of pretending to
+support it.
+
+Tests: `snapshot_writes_txt_and_ansi_deterministically` (both formats
+produce non-empty, correctly-shaped output) and
+`snapshot_rejects_unsupported_extension`.
+
 ### Not yet done (deferred, tracked in the roadmap)
 
-- Headless snapshot/export beyond the existing `--frame`/`--record` (Stage H).
+- `.png` snapshot format (needs an image-encoding dependency — ask before
+  adding).
+- `export` (mp4/gif) — long-term per the spec, needs `.png`/frame-sequence
+  work first.
 - Solar-system richness: Triton, Ceres/Vesta, a stylized asteroid belt
   (Stage I).
 - Motion-legibility equal-time trail markers (`motion_tick_count` exists in
