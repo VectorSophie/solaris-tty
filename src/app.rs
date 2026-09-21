@@ -63,10 +63,17 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
         .fold(0.0f32, f32::max)
         .max(2.0);
     let camera = Camera::looking_at_origin(Vec3::new(0.0, extent * 1.7, extent * 1.2));
-    let mut render_session = RenderSession::new(tw, th, camera, initial_render_options, 500);
+    let mut render_session = RenderSession::new(
+        tw,
+        th,
+        camera,
+        initial_render_options,
+        initial_render_options.quality.params().star_count,
+    );
 
     let mut representation = initial_render_options.representation;
     let mut fill = initial_render_options.fill;
+    let mut quality = initial_render_options.quality;
     let mut show_chrome = initial_render_options.chrome;
     let mut screensaver = screensaver_start;
     let mut saver_angle: f32 = 0.0;
@@ -140,6 +147,18 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
                                         None => {
                                             status_msg =
                                                 Some(format!("unknown fill '{}'", arg.trim()))
+                                        }
+                                    }
+                                } else if let Some(arg) = line.trim().strip_prefix("quality ") {
+                                    match RenderQuality::from_name(arg.trim()) {
+                                        Some(q) => {
+                                            quality = q;
+                                            render_session.set_quality(q);
+                                            status_msg = Some(format!("quality: {}", q.name()));
+                                        }
+                                        None => {
+                                            status_msg =
+                                                Some(format!("unknown quality '{}'", arg.trim()))
                                         }
                                     }
                                 } else if let Some(arg) = line.trim().strip_prefix("view ") {
@@ -269,6 +288,11 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
                             status_msg = Some(format!("scale: {}", scale_mode.name()));
                         }
                         KeyCode::Char('z') => screensaver = !screensaver,
+                        KeyCode::Char('Q') => {
+                            quality = quality.cycle();
+                            render_session.set_quality(quality);
+                            status_msg = Some(format!("quality: {}", quality.name()));
+                        }
                         KeyCode::Char('c') => {
                             representation = representation.cycle();
                             status_msg = Some(format!("view: {}", representation.name()));
@@ -392,7 +416,7 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
             representation,
             fill,
             chrome: show_chrome,
-            quality: quality,
+            quality,
         };
         render_session.render_scene(&world, selected);
         if !screensaver && show_chrome {
@@ -425,7 +449,6 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn draw_hud(
     fb: &mut FrameBuffer,

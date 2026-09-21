@@ -190,18 +190,10 @@ impl FrameBuffer {
     }
 
     pub fn clear(&mut self) {
-        for c in &mut self.current {
-            *c = Cell::EMPTY;
-        }
-        for d in &mut self.px_depth {
-            *d = 0.0;
-        }
-        for m in &mut self.braille_mask {
-            *m = 0;
-        }
-        for d in &mut self.braille_depth {
-            *d = 0.0;
-        }
+        self.current.fill(Cell::EMPTY);
+        self.px_depth.fill(0.0);
+        self.braille_mask.fill(0);
+        self.braille_depth.fill(0.0);
     }
 
     pub fn dirty_iter(&self) -> impl Iterator<Item = (u16, u16, &Cell)> {

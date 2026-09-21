@@ -32,8 +32,13 @@ fn main() -> Result<()> {
     } else {
         "solar"
     };
-    let loaded = solaris_tty::scenario::load_builtin(name)?;
+    let mut loaded = solaris_tty::scenario::load_builtin(name)?;
     let screensaver = flags.contains(&"--screensaver");
+    if let Some(pos) = flags.iter().position(|f| *f == "--quality") {
+        if let Some(q) = flags.get(pos + 1) {
+            loaded.quality = q.to_string();
+        }
+    }
     solaris_tty::app::run(loaded, screensaver)
 }
 

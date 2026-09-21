@@ -57,6 +57,12 @@ impl RenderSession {
         self.framebuffer.resize(width, height);
     }
 
+    /// Switch quality level, regenerating the starfield to match its star count.
+    pub fn set_quality(&mut self, quality: RenderQuality) {
+        self.options.quality = quality;
+        self.stars = starfield::generate(quality.params().star_count);
+    }
+
     pub fn framebuffer(&self) -> &FrameBuffer {
         &self.framebuffer
     }

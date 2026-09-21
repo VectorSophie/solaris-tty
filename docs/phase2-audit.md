@@ -1,0 +1,192 @@
+# Phase 2 Forensic Audit
+
+Date: 2026-09-21. HEAD at audit: `c9f3c43` ("Implement visual richness pass").
+
+## Environment note
+
+This machine had no working Rust linker at all (no MSVC Build Tools, no MinGW).
+Fixed by installing MSYS2 + `mingw-w64-x86_64-gcc` and switching to the
+`stable-x86_64-pc-windows-gnu` toolchain (`rustup target add
+x86_64-pc-windows-gnu`, `rustup default stable-x86_64-pc-windows-gnu`). Not a
+code issue, but it blocked every verification step until resolved.
+
+## Headline finding: HEAD does not compile
+
+`cargo build` fails immediately:
+
+```
+error[E0425]: cannot find value `quality` in this scope
+  --> src\app.rs:395:22
+```
+
+`src/app.rs` builds `RenderOptions { ..., quality: quality }` but no local
+variable named `quality` exists anywhere in `app.rs` (verified: that line is
+the *only* occurrence of the token `quality` in the whole file). The "visual
+richness pass" commit was never even run through `cargo build` before being
+committed.
+
+## Confirmed: three orphaned modules, never wired into the crate
+
+`src/render/mod.rs` declares only `camera, cell, framebuffer, scale, scene,
+session, starfield, terminal`. It does **not** declare `orientation`,
+`quality`, or `surface`, even though those three files exist on disk (184,
+60, 115 lines respectively). They are dead files — not part of the crate,
+never compiled, never tested by `cargo test` or `cargo clippy`. Every "Phase
+2 richness" feature the previous pass claims to add lives in these three
+files and therefore **does not exist in the running program**.
+
+Decision: **DELETE all three as they stand.** Salvageable ideas noted below
+are reused in a rewrite, not the files themselves.
+
+## Confirmed: duplicate RenderQuality
+
+Two independent `RenderQuality` enums exist:
+
+- `scene::RenderQuality` (`src/render/scene.rs:114`) — Basic/Standard/Advanced,
+  has `name()`/`from_name()`/`cycle()`. This is the one actually referenced by
+  `render/session.rs` (`RenderOptions.quality`) and loaded from scenario TOML
+  (`scenario::loader` → `loaded.quality: String` → `RenderQuality::from_name`).
+- `quality::RenderQuality` (dead file, see above) — same three variants, plus
+  a `QualityParams` struct with `star_count`, `ring_segments`,
+  `old_trail_stride`, `motion_tick_count`, `ambient_light`, `surface_detail`,
+  `hard_eclipses`.
+
+Decision: **ONE system.** Keep `scene::RenderQuality` as the enum (already
+the load-bearing one), move `QualityParams` from the dead `quality.rs` into
+it as the single params table — the *shape* of `QualityParams` is reasonable
+and worth keeping, the file it lives in is not.
+
+## Confirmed: quality field is inert — read but never consumed
+
+In `scene::render()`, `quality` is destructured out of `RenderOptions` at
+`scene.rs:258` and then **never referenced again in the function** (grep
+confirms exactly two hits in the whole file: the destructure and the enum
+definition). Ring sampling is hardcoded: `scene.rs:331`, `for k in 0..96`,
+independent of quality. Star count, trail stride, ambient light, motion
+ticks: none read the quality value. The scenario-level `render.quality`
+TOML field sets state that is loaded once and then has zero effect on
+output. There is also no CLI `--quality` flag and no interactive `:quality`
+command anywhere in `main.rs`/`command.rs`.
+
+Decision: **REWRITE.** Quality must actually gate ring segments, star count,
+trail stride, ambient floor, and (later) surface detail. Add CLI + `:quality`
++ cycle key as the spec requires, with scenario < CLI < interactive
+precedence.
+
+## Confirmed: orientation model is scientifically broken (dead code, but audit it anyway since a rewrite will reuse its shape)
+
+`orientation.rs` (dead):
+
+- `JUPITER_ORIENTATION.rotation_rate_deg_per_day: 12.557_0` — **wrong**.
+  Jupiter's System III rotation period is ~9h55m29.7s ⇒ ~870.5°/day, not
+  12.557°/day (off by ~69×; this is not even a clean unit-conversion error
+  like an hours/days mixup, it just looks fabricated).
+- `ApproximateObliquity::to_uniform_orientation`: `rotation_rate = 360.0 /
+  (self.rotation_hours * 3600.0)` — divides by seconds-per-`rotation_hours`
+  and calls the result "per day". This is degrees-per-second mislabeled as
+  degrees-per-day (a real ~3600× unit bug, distinct from the Jupiter constant
+  bug above).
+- Same fallback function **hardcodes Jupiter's pole RA/DEC
+  (268.05653/64.49538) for every body** regardless of which planet is being
+  approximated, and ignores the `axial_tilt` field entirely despite it being
+  the whole point of the struct.
+- No epoch/time-conversion model exists anywhere in `sim/` or `scenario/`
+  (grep for `epoch`/`julian` in `src/sim` and `src/scenario` returns
+  nothing). `World.time` is plainly "elapsed sim seconds" (its own doc
+  comment, `world.rs:47`) with no declared scenario epoch and no JD
+  conversion helper. `orientation.rs` takes a raw `time: f64` and treats it
+  as Julian days directly — this would have been a seconds-into-JD unit bug
+  the moment it was wired up.
+
+Decision: **REWRITE**, do not patch. Needs: (1) an explicit scenario epoch +
+`seconds → Julian Date` conversion helper, tested independently; (2) real
+IAU pole/W values sourced from IAU WGCCRE, not invented; (3) fallback
+orientation derived from the body's own `axial_tilt`/`rotation_hours`, never
+another planet's pole.
+
+## Confirmed: Earth surface is procedural nonsense (dead code)
+
+`surface.rs::earth_albedo`: land/ocean decided by
+`lon.sin().abs() > 0.3 || lat.cos().abs() > 0.3` — a trigonometric condition
+with no relationship to actual geography. Produces a striped/blobby pattern,
+not continents.
+
+Decision: **REWRITE** with a tiny real land mask (Natural Earth 1:110m,
+per spec Phase 6), not trig.
+
+## Confirmed: no Great Red Spot — Jupiter is uniform latitude bands only
+
+`surface.rs::jupiter_albedo` computes `band_index` from latitude only, cycles
+through 3 flat colors. No longitude term anywhere in the function, so no
+GRS, no rotation-dependent feature at all — bands would look identical at
+every point in Jupiter's spin. (Also currently unreachable since the module
+isn't compiled.)
+
+Decision: **REWRITE** to add a real longitude-based elliptical GRS test per
+spec Phase 7, and confirm bands still vary sensibly with latitude.
+
+## Confirmed: lighting uses only the first star
+
+`scene.rs:272`: `.find(|b| b.kind == Kind::Star)` — takes the first star in
+iteration order and stops. The repo ships a `binary` scenario
+(`assets/scenarios/binary.toml` presumably) that this cannot light correctly.
+
+Decision: **REWRITE** per spec Phase 9 — sum Lambertian contributions from
+all luminous bodies, weighted by physical (not compressed) distance.
+
+## Confirmed: screensaver is still the old fixed orbit
+
+`app.rs:376-383`, inside the `if screensaver` block:
+
+```rust
+let (r, height) = (24.0, 10.0);
+render_session.camera = Camera::looking_at_origin(Vec3::new(
+    r * saver_angle.cos(), height, r * saver_angle.sin(),
+));
+```
+
+Literally the fixed radius-24/height-10 orbit-around-origin the spec
+predicted. No focus/camera modes, no cinematic shot director exist anywhere
+(no `:focus` command in `command.rs`/`app.rs`).
+
+Decision: **REWRITE** per spec Phase 13/14, but this is later-priority work
+(Stage G) — not blocking correctness.
+
+## Dangling debris
+
+`scene.rs:229` — a doc comment `/// Apply surface feature rendering to
+suitable planets for enhanced visual quality.` sits above nothing (the
+function that used to follow it is gone, confirmed by `cargo fmt --check`
+diffing exactly this blank line). Leftover claim of a feature that isn't
+there. To be deleted.
+
+## What predates Qwen and must be preserved (verified present, not re-audited in depth here)
+
+Spot-checked via git log (`5f2d1c1` "align special render axes with
+simulation coordinates" through `cd6f299` "share rendering across
+interactive and headless modes") — these commits are untouched by the
+quality/orientation/surface breakage above; the helix/vortex axis logic in
+`scene.rs` (`HELIX_DIR_SIM`, `VORTEX_DIR_SIM`, `representation_axis`,
+`drift_offset`) and the shared `RenderSession` (`session.rs`) are the load
+bearing pre-Qwen foundation and are kept as-is going into the rewrite.
+
+## Subsystem verdicts
+
+| Subsystem | Verdict |
+|---|---|
+| `render/orientation.rs` (dead) | DELETE the file; REWRITE the model with correct constants + epoch/JD conversion |
+| `render/quality.rs` (dead) | DELETE the file; keep `QualityParams` shape, fold into `scene::RenderQuality` |
+| `render/surface.rs` (dead) | DELETE the file; REWRITE Earth (real land mask) + Jupiter (bands + GRS) |
+| `scene::RenderQuality` | KEEP as the one true enum; WITH CHANGES to actually gate rendering |
+| Ring sampling (`scene.rs:331`, hardcoded 96) | REWRITE to read `QualityParams.ring_segments` |
+| Lighting (`scene.rs:272`, first-star-only) | REWRITE to multi-star Lambertian sum |
+| Screensaver camera (`app.rs`, fixed orbit) | REWRITE (Stage G, not blocking) |
+| Helix/vortex axis correction | KEEP, untouched |
+| RenderSession | KEEP as the shared boundary |
+| Roche/collision/softened-energy/1PN wording | KEEP, out of scope for this pass, not touched |
+
+## Immediate next step
+
+Stage A: fix the build (wire `quality` for real, not just silence the
+compiler error), delete the three dead files, and get `cargo test` /
+`cargo clippy` running clean as a baseline before any redesign work.

@@ -143,6 +143,44 @@ impl RenderQuality {
             Self::Advanced => Self::Basic,
         }
     }
+
+    /// Rendering-effort parameters for this quality level. Quality only ever
+    /// affects rendering effort — never physics, integration, or world state.
+    pub fn params(self) -> QualityParams {
+        match self {
+            Self::Basic => QualityParams {
+                star_count: 200,
+                ring_segments: 48,
+                trail_stride: 4,
+                motion_tick_count: 0,
+                ambient_light: 0.16,
+            },
+            Self::Standard => QualityParams {
+                star_count: 500,
+                ring_segments: 96,
+                trail_stride: 2,
+                motion_tick_count: 8,
+                ambient_light: 0.10,
+            },
+            Self::Advanced => QualityParams {
+                star_count: 900,
+                ring_segments: 192,
+                trail_stride: 1,
+                motion_tick_count: 12,
+                ambient_light: 0.06,
+            },
+        }
+    }
+}
+
+/// Rendering-effort knobs for one [`RenderQuality`] level.
+#[derive(Clone, Copy, Debug)]
+pub struct QualityParams {
+    pub star_count: usize,
+    pub ring_segments: usize,
+    pub trail_stride: usize,
+    pub motion_tick_count: usize,
+    pub ambient_light: f32,
 }
 
 // Correct helix: the Sun drifts ~230 km/s around the galaxy and the ecliptic is
@@ -226,9 +264,6 @@ fn frame_world(rep: Representation, p: [f64; 3], reference: Option<[f64; 3]>) ->
     }
 }
 
-/// Apply surface feature rendering to suitable planets for enhanced visual quality.
-
-
 /// Project a render-space point to pixel space (W × 2·H). Returns (px, py,
 /// inv_w) or None if behind the camera.
 fn project(mvp: &Mat4, p: Vec3, w: f32, ph: f32) -> Option<(f32, f32, f32)> {
@@ -257,6 +292,7 @@ pub fn render(
         chrome: show_chrome,
         quality,
     } = options;
+    let params = quality.params();
     let (w, h) = fb.size();
     let (wf, phf) = (w as f32, (h * 2) as f32);
     let aspect = (w as f32 / h as f32) * 0.5; // pixels are square in this layer
@@ -292,8 +328,8 @@ pub fn render(
         let col = dim(body_color(&b.name, b.kind));
         let n = b.trail.len();
         for (i, (pos, _)) in b.trail.iter().enumerate() {
-            if i % 2 == 0 && i < n * 3 / 4 {
-                continue; // taper older points
+            if i % params.trail_stride != 0 && i < n * 3 / 4 {
+                continue; // taper older points; quality controls how aggressively
             }
             // Reference body's position at this same trail time (aligned by age).
             let ref_at = ref_idx.map(|ri| {
@@ -328,8 +364,8 @@ pub fn render(
         for step in 0..3 {
             let f = ri as f32 + (ro as f32 - ri as f32) * step as f32 / 2.0;
             let radius = rr * f;
-            for k in 0..96 {
-                let th = k as f32 / 96.0 * std::f32::consts::TAU;
+            for k in 0..params.ring_segments {
+                let th = k as f32 / params.ring_segments as f32 * std::f32::consts::TAU;
                 let p = center + (u * th.cos() + v * th.sin()) * radius;
                 if let Some((px, py, iz)) = project(&mvp, p, wf, phf) {
                     fb.plot_braille((px * 2.0) as i32, (py * 2.0) as i32, iz, col);
@@ -384,7 +420,9 @@ pub fn render(
                             )
                         } else {
                             let normal = Vec3::new(nx, -ny, nz); // screen y is down
-                            let s = (0.12 + 0.88 * normal.dot(light_view).max(0.0)).clamp(0.0, 1.0);
+                            let s = (params.ambient_light
+                                + (1.0 - params.ambient_light) * normal.dot(light_view).max(0.0))
+                            .clamp(0.0, 1.0);
                             scale(base, s)
                         };
                         fb.write_pixel(px, py, color, iz);
@@ -416,7 +454,9 @@ pub fn render(
                             (0.5 + 0.5 * nz).clamp(0.0, 1.0)
                         } else {
                             let normal = Vec3::new(nx, -ny, nz);
-                            (0.12 + 0.88 * normal.dot(light_view).max(0.0)).clamp(0.0, 1.0)
+                            (params.ambient_light
+                                + (1.0 - params.ambient_light) * normal.dot(light_view).max(0.0))
+                            .clamp(0.0, 1.0)
                         };
                         let ch = match fill {
                             Fill::Ascii => ramp_glyph(bright),
