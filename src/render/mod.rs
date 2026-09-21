@@ -7,6 +7,7 @@ pub mod framebuffer;
 pub mod orientation;
 pub mod scale;
 pub mod scene;
+pub mod screensaver;
 pub mod session;
 pub mod starfield;
 pub mod surface;

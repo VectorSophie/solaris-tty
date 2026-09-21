@@ -76,7 +76,11 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
     let mut quality = initial_render_options.quality;
     let mut show_chrome = initial_render_options.chrome;
     let mut screensaver = screensaver_start;
-    let mut saver_angle: f32 = 0.0;
+    let mut shot_director = render::screensaver::ShotDirector::new();
+    // Interactive camera focus (`:focus <Body>` / `:focus off`), independent
+    // of the screensaver's own shot director -- render/app state, not
+    // simulation state.
+    let mut focus: Option<String> = None;
     let mut selected = world
         .find_body("Earth")
         .unwrap_or(1)
@@ -160,6 +164,17 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
                                             status_msg =
                                                 Some(format!("unknown quality '{}'", arg.trim()))
                                         }
+                                    }
+                                } else if let Some(arg) = line.trim().strip_prefix("focus ") {
+                                    let name = arg.trim();
+                                    if name.eq_ignore_ascii_case("off") {
+                                        focus = None;
+                                        status_msg = Some("focus: off".into());
+                                    } else if world.find_body(name).is_some() {
+                                        focus = Some(name.to_string());
+                                        status_msg = Some(format!("focus: {name}"));
+                                    } else {
+                                        status_msg = Some(format!("no body named '{name}'"));
                                     }
                                 } else if let Some(arg) = line.trim().strip_prefix("view ") {
                                     match render::scene::Representation::from_name(arg.trim()) {
@@ -396,18 +411,15 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
             }
         }
 
-        // Screensaver: slowly orbit the camera around the system, HUD hidden.
+        // Screensaver: deterministic cinematic shot director, HUD hidden.
         // Top-down representation locks the camera looking down the ecliptic.
         if screensaver {
-            saver_angle += 0.004;
-            let (r, height) = (24.0, 10.0);
-            render_session.camera = Camera::looking_at_origin(Vec3::new(
-                r * saver_angle.cos(),
-                height,
-                r * saver_angle.sin(),
-            ));
+            render_session.camera = shot_director.tick(&world, representation, scale_mode);
         } else if representation.is_topdown() {
             render_session.camera = Camera::looking_at(Vec3::new(0.01, 26.0, 0.0), Vec3::ZERO);
+        } else if let Some(i) = focus.as_deref().and_then(|n| world.find_body(n)) {
+            let c = render::scale::world_to_render(scale_mode, world.bodies[i].pos);
+            render_session.camera = Camera::looking_at(c + Vec3::new(0.0, 0.8, 2.2), c);
         }
 
         // --- render ---

@@ -297,9 +297,38 @@ need — coarsened to dt=3600s/1 substep for the test only, dropping it to
 ~0.04s with no change to what it verifies (orbit shape, not integration
 precision).
 
+## Stage G: camera focus + cinematic screensaver (done)
+
+Replaced the literal `let (r, height) = (24.0, 10.0);` fixed orbit-around-
+origin screensaver with `render/screensaver.rs`'s `ShotDirector`: a fixed,
+deterministic shot list (Wide -> Earth -> Jupiter -> Saturn rings -> Neptune
+-> Wide, never randomized), each held 6s with a 2s smooth position/target
+lerp between shots. Only bodies actually present in the loaded scenario get
+a shot (a scenario with no Earth just skips that shot, never crashes).
+`Helical`/`Vortex` representations stay on the wide shot throughout, per the
+spec's explicit "don't destroy those representations with constant
+closeups" -- a close-up would clip the very drift geometry those views
+exist to show.
+
+Also added `:focus <Body>` / `:focus off` as an interactive command
+(app/render state, not simulation state) — the camera recenters on the
+named body every frame using the same close-up framing as the screensaver's
+own shots, independent of the screensaver's shot director.
+
+Tests: missing bodies fall back to wide-only, Vortex stays wide even with
+every closeup body present, two directors given identical tick counts
+produce bit-identical camera poses (determinism), and no single frame-to-
+frame camera step exceeds a bounded distance across a shot transition (no
+hard cuts).
+
 ### Not yet done (deferred, tracked in the roadmap)
 
-- Screensaver camera still the fixed orbit — Stage G.
+- Quality benchmark harness (Stage E) — `--quality` exists and measurably
+  changes rendering, but nothing yet times Basic/Standard/Advanced against
+  each other.
+- Headless snapshot/export beyond the existing `--frame`/`--record` (Stage H).
+- Solar-system richness: Triton, Ceres/Vesta, a stylized asteroid belt
+  (Stage I).
 - Motion-legibility equal-time trail markers (`motion_tick_count` exists in
   `QualityParams` but nothing reads it yet) — Stage F.
 - `--quality`/`:quality`/`Q` exist and gate rendering, but no benchmark
