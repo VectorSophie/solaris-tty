@@ -4,6 +4,7 @@
 //! Traces are plain `Vec<String>` lines so the UI can box them. Compact vs
 //! expanded is chosen per call; debug lines come from world diagnostics.
 
+use crate::sim::cr3bp::Cr3bp;
 use crate::sim::diagnostics::{lyapunov_exponent_estimate, shadow_divergence};
 use crate::sim::gravity::strongest_acceleration_source;
 use crate::sim::orbit::{elements, hill_radius, Class};
@@ -177,6 +178,102 @@ pub fn chaos_lines(world: &World, i: usize) -> Vec<String> {
             out.push("  no measurable chaos over this run".into());
         }
         None => out.push("  not enough separation data to fit a slope".into()),
+    }
+    out
+}
+
+/// Real-world Lagrange-point report for the `primary`/`secondary` pair
+/// (e.g. Sun/Earth, Earth/Moon): solves the CR3BP for their current mass
+/// ratio and instantaneous separation/phase, then reports each of L1-L5 as
+/// a real distance from the secondary and its Jacobi constant. The CR3BP
+/// assumes a perfectly circular orbit; using the pair's *current*
+/// separation and orbital phase is an instantaneous snapshot, not exact for
+/// an eccentric real orbit, but a good approximation for the near-circular
+/// pairs this is meaningful for (Sun-Earth e=0.017, Earth-Moon e=0.055).
+pub fn lagrange_lines(world: &World, primary: usize, secondary: usize) -> Vec<String> {
+    let p = &world.bodies[primary];
+    let s = &world.bodies[secondary];
+    let dx = s.pos[0] - p.pos[0];
+    let dy = s.pos[1] - p.pos[1];
+    let separation = (dx * dx + dy * dy).sqrt();
+    let phase = dy.atan2(dx);
+    let mu = s.mass / (p.mass + s.mass);
+    let sys = Cr3bp::new(mu);
+    let points = sys.lagrange_points();
+    let jacobi = sys.critical_jacobi_constants();
+    let names = ["L1", "L2", "L3", "L4", "L5"];
+
+    let mut out = vec![format!(
+        "Lagrange points: {} - {} (mu = {:.6e}, separation = {})",
+        p.name,
+        s.name,
+        mu,
+        sci(separation)
+    )];
+    for (i, name) in names.iter().enumerate() {
+        let (x, y) = points[i];
+        let rel = sys.to_real_position(x, y, separation, phase);
+        let dist_from_secondary = ((rel[0] - dx).powi(2) + (rel[1] - dy).powi(2)).sqrt();
+        out.push(format!(
+            "  {name}: {} m from {} -- C_J = {:.6}",
+            sci(dist_from_secondary),
+            s.name,
+            jacobi[i]
+        ));
+    }
+    out
+}
+
+/// ASCII zero-velocity-curve map for the `primary`/`secondary` pair at the
+/// Jacobi constant of critical point `at` (0-4 for L1-L5): `.` marks
+/// dynamically accessible cells at that energy, `#` marks forbidden ones,
+/// `P`/`S` mark the primary/secondary. Sampled on a fixed grid in the
+/// co-rotating normalized plane (roughly [-1.5, 1.5] on each axis) --
+/// reuses the existing plain-text trace panel rather than adding new
+/// braille/contour rendering machinery.
+pub fn zero_velocity_lines(
+    world: &World,
+    primary: usize,
+    secondary: usize,
+    at: usize,
+) -> Vec<String> {
+    let p = &world.bodies[primary];
+    let s = &world.bodies[secondary];
+    let mu = s.mass / (p.mass + s.mass);
+    let sys = Cr3bp::new(mu);
+    let jacobi = sys.critical_jacobi_constants();
+    let names = ["L1", "L2", "L3", "L4", "L5"];
+    let c_j = jacobi[at.min(4)];
+
+    const COLS: usize = 61;
+    const ROWS: usize = 25;
+    const HALF: f64 = 1.5;
+    let mut out = vec![format!(
+        "Zero-velocity curve: {} - {} at C_J({}) = {:.6}",
+        p.name,
+        s.name,
+        names[at.min(4)],
+        c_j
+    )];
+    for row in 0..ROWS {
+        let y = HALF - 2.0 * HALF * row as f64 / (ROWS - 1) as f64;
+        let mut line = String::with_capacity(COLS);
+        for col in 0..COLS {
+            let x = -HALF + 2.0 * HALF * col as f64 / (COLS - 1) as f64;
+            let primary_here = (x + mu).hypot(y) < 0.05;
+            let secondary_here = (x - 1.0 + mu).hypot(y) < 0.05;
+            let ch = if primary_here {
+                'P'
+            } else if secondary_here {
+                'S'
+            } else if sys.is_accessible(x, y, c_j) {
+                '.'
+            } else {
+                '#'
+            };
+            line.push(ch);
+        }
+        out.push(line);
     }
     out
 }

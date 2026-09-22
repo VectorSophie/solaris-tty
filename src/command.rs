@@ -28,6 +28,8 @@ pub fn execute(world: &mut World, selected: usize, line: &str) -> Result<Outcome
         "inspect" => inspect(world, parts),
         "hierarchy" => hierarchy(world, selected, parts),
         "chaos" => chaos(world, selected, parts),
+        "lagrange" => lagrange(world, parts),
+        "zvc" => zvc(world, parts),
         "set" => set(world, selected, parts),
         "" => Err("empty command".into()),
         other => Err(format!("unknown command: {other}")),
@@ -168,6 +170,57 @@ fn hierarchy<'a>(
     Ok(Outcome {
         panel: Some(trace::hierarchy_lines(world, i)),
         select: Some(i),
+    })
+}
+
+/// `:lagrange <primary> <secondary>` reports the CR3BP Lagrange points for
+/// that pair (e.g. `:lagrange Sun Earth`, `:lagrange Earth Moon`).
+fn lagrange<'a>(
+    world: &World,
+    mut parts: impl Iterator<Item = &'a str>,
+) -> Result<Outcome, String> {
+    let primary_name = parts
+        .next()
+        .ok_or("usage: lagrange <primary> <secondary>")?;
+    let secondary_name = parts
+        .next()
+        .ok_or("usage: lagrange <primary> <secondary>")?;
+    let primary = world
+        .find_body(primary_name)
+        .ok_or_else(|| format!("no body named '{primary_name}'"))?;
+    let secondary = world
+        .find_body(secondary_name)
+        .ok_or_else(|| format!("no body named '{secondary_name}'"))?;
+    Ok(Outcome {
+        panel: Some(trace::lagrange_lines(world, primary, secondary)),
+        select: Some(secondary),
+    })
+}
+
+/// `:zvc <primary> <secondary> <L1|L2|L3|L4|L5>` draws an ASCII
+/// zero-velocity-curve map at that critical point's Jacobi constant.
+fn zvc<'a>(world: &World, mut parts: impl Iterator<Item = &'a str>) -> Result<Outcome, String> {
+    let usage = "usage: zvc <primary> <secondary> <L1|L2|L3|L4|L5>";
+    let primary_name = parts.next().ok_or(usage)?;
+    let secondary_name = parts.next().ok_or(usage)?;
+    let point_name = parts.next().ok_or(usage)?;
+    let primary = world
+        .find_body(primary_name)
+        .ok_or_else(|| format!("no body named '{primary_name}'"))?;
+    let secondary = world
+        .find_body(secondary_name)
+        .ok_or_else(|| format!("no body named '{secondary_name}'"))?;
+    let at = match point_name.to_uppercase().as_str() {
+        "L1" => 0,
+        "L2" => 1,
+        "L3" => 2,
+        "L4" => 3,
+        "L5" => 4,
+        other => return Err(format!("unknown Lagrange point '{other}', expected L1-L5")),
+    };
+    Ok(Outcome {
+        panel: Some(trace::zero_velocity_lines(world, primary, secondary, at)),
+        select: Some(secondary),
     })
 }
 

@@ -175,7 +175,8 @@ pub struct BodySpec {
     #[serde(default)]
     pub mean_anomaly: Option<f64>,
 
-    /// Descriptive physical data for the details card (no effect on physics).
+    /// Descriptive physical data for the details card. `axial_tilt` also
+    /// feeds the J2 spin-axis approximation when `j2` is set.
     #[serde(default)]
     pub axial_tilt: Option<f64>, // degrees
     #[serde(default)]
@@ -186,6 +187,14 @@ pub struct BodySpec {
     pub ring_outer: Option<f64>,
     #[serde(default)]
     pub about: Option<String>, // one-line description
+    /// Oblateness (J2) coefficient. Only worth setting for a handful of
+    /// real bodies (Earth ~1.0826e-3, Jupiter ~0.014736, Saturn ~0.016298).
+    #[serde(default)]
+    pub j2: Option<f64>,
+    /// Radiant power, watts, for `gravity::add_radiation_accelerations`
+    /// (physics, distinct from any render-only brightness value).
+    #[serde(default)]
+    pub luminosity: Option<f64>,
 }
 
 fn default_kind() -> String {

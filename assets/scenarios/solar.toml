@@ -98,6 +98,7 @@ arg_periapsis = 102.93768
 mean_anomaly = 357.52689
 axial_tilt = 23.44
 rotation_hours = 23.93
+j2 = 0.0010826
 glyph = "@"
 about = "The only known life-bearing world; liquid-water oceans"
 
@@ -190,6 +191,7 @@ arg_periapsis = 274.25457
 mean_anomaly = 19.66796
 axial_tilt = 3.13
 rotation_hours = 9.93
+j2 = 0.014736
 glyph = "J"
 about = "Largest planet; gas giant with the centuries-old Great Red Spot"
 
@@ -251,6 +253,7 @@ arg_periapsis = 338.93646
 mean_anomaly = 317.35537
 axial_tilt = 26.73
 rotation_hours = 10.66
+j2 = 0.016298
 ring_inner = 1.24
 ring_outer = 2.27
 glyph = "S"

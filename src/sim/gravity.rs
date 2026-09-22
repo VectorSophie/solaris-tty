@@ -84,6 +84,113 @@ pub fn add_gr_accelerations(
     }
 }
 
+/// Stylized ecliptic-frame spin-axis direction from a body's axial tilt
+/// alone (no real reference longitude/azimuth -- the same simplification
+/// `render::orientation::ApproximateObliquity` uses for its own fallback
+/// bodies, kept independent here rather than importing the render layer
+/// into the physics layer). Good enough for J2's leading-order effect on
+/// orbital-plane precession; not a substitute for a body's real IAU pole.
+fn stylized_spin_axis(axial_tilt_deg: f64) -> [f64; 3] {
+    let t = axial_tilt_deg.to_radians();
+    [t.sin(), 0.0, t.cos()]
+}
+
+/// Add J2 (oblateness) accelerations from every body with a declared `j2`
+/// value onto every other body, in place. Source recoil is omitted (the
+/// same restricted approximation the GR correction above already
+/// documents) -- valid when the oblate source is far more massive than
+/// what it perturbs, true for every case this applies to here.
+///
+///   a_J2 = (3 mu J2 Re^2 / (2 r^4)) * { [5(J.r_hat)^2 - 1] r_hat - 2(J.r_hat) J }
+///
+/// where `mu = G*M_source`, `Re` is the source's radius, `J` its spin-axis
+/// unit vector, `r_hat` the unit vector from source to target.
+pub fn add_j2_accelerations(acc: &mut [[f64; 3]], bodies: &[Body], g: f64) {
+    for (s, source) in bodies.iter().enumerate() {
+        let Some(j2) = source.j2 else { continue };
+        let mu = g * source.mass;
+        let re = source.radius;
+        let spin = stylized_spin_axis(source.axial_tilt.unwrap_or(0.0));
+        for (t, target) in bodies.iter().enumerate() {
+            if t == s {
+                continue;
+            }
+            let r_vec = [
+                target.pos[0] - source.pos[0],
+                target.pos[1] - source.pos[1],
+                target.pos[2] - source.pos[2],
+            ];
+            let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
+            if r2 == 0.0 {
+                continue;
+            }
+            let r = r2.sqrt();
+            let r_hat = [r_vec[0] / r, r_vec[1] / r, r_vec[2] / r];
+            let j_dot_r = spin[0] * r_hat[0] + spin[1] * r_hat[1] + spin[2] * r_hat[2];
+            let pref = 3.0 * mu * j2 * re * re / (2.0 * r2 * r2);
+            let radial_coef = 5.0 * j_dot_r * j_dot_r - 1.0;
+            for k in 0..3 {
+                acc[t][k] += pref * (radial_coef * r_hat[k] - 2.0 * j_dot_r * spin[k]);
+            }
+        }
+    }
+}
+
+/// Add combined radiation-pressure + Poynting-Robertson-drag accelerations
+/// from every body with a declared `luminosity` onto every other body, in
+/// place. Standard first-order (Robertson 1937) vector form, perfect
+/// absorber assumed (Q_pr = 1, no reflectivity term):
+///
+///   a = (S sigma / (m c)) * [ (1 - v_r/c) r_hat - v/c ]
+///
+/// where `S = L / (4 pi r^2)` is the flux at the target, `sigma = pi
+/// radius^2` the target's cross-sectional area, `v_r = v . r_hat` the
+/// target's radial velocity (relative to the source), and `v` its full
+/// relative velocity. The `r_hat` term is radiation pressure; the
+/// velocity-dependent terms are Poynting-Robertson drag -- one combined
+/// force, not two, matching how REBOUNDx's `radiation_forces` module
+/// bundles them.
+///
+/// Negligible for planet-mass bodies (scales as 1/mass) and not applied to
+/// anything in the bundled scenarios today -- no current Body is small/
+/// light enough for this to matter, and the stylized asteroid belt is
+/// deliberately non-gravitating and outside `World::bodies` entirely (see
+/// docs/phase2-research-belt.md). Kept as a real, tested force module for
+/// any future small-body population that needs it.
+pub fn add_radiation_accelerations(acc: &mut [[f64; 3]], bodies: &[Body], c: f64) {
+    for (s, source) in bodies.iter().enumerate() {
+        let Some(l) = source.luminosity else { continue };
+        for (t, target) in bodies.iter().enumerate() {
+            if t == s {
+                continue;
+            }
+            let r_vec = [
+                target.pos[0] - source.pos[0],
+                target.pos[1] - source.pos[1],
+                target.pos[2] - source.pos[2],
+            ];
+            let r2 = r_vec[0] * r_vec[0] + r_vec[1] * r_vec[1] + r_vec[2] * r_vec[2];
+            if r2 == 0.0 {
+                continue;
+            }
+            let r = r2.sqrt();
+            let r_hat = [r_vec[0] / r, r_vec[1] / r, r_vec[2] / r];
+            let rel_vel = [
+                target.vel[0] - source.vel[0],
+                target.vel[1] - source.vel[1],
+                target.vel[2] - source.vel[2],
+            ];
+            let v_r = rel_vel[0] * r_hat[0] + rel_vel[1] * r_hat[1] + rel_vel[2] * r_hat[2];
+            let flux = l / (4.0 * std::f64::consts::PI * r2);
+            let sigma = std::f64::consts::PI * target.radius * target.radius;
+            let scale = flux * sigma / (target.mass * c);
+            for k in 0..3 {
+                acc[t][k] += scale * ((1.0 - v_r / c) * r_hat[k] - rel_vel[k] / c);
+            }
+        }
+    }
+}
+
 /// Index of the body producing the strongest instantaneous acceleration on
 /// `target`, or None if it is the only body. This is not an orbital-parent
 /// inference: hierarchical systems can orbit a weaker nearby source.

@@ -401,6 +401,153 @@ fn surface_intersection_is_not_described_as_decay() {
     assert!(!text.contains("will strike"));
 }
 
+/// Longitude of ascending node from a target's state relative to a source,
+/// via the specific angular momentum h = r x v and node line n = z x h.
+fn ascending_node(rel_pos: [f64; 3], rel_vel: [f64; 3]) -> f64 {
+    use solaris_tty::sim::body::vec_cross;
+    let h = vec_cross(rel_pos, rel_vel);
+    let n = vec_cross([0.0, 0.0, 1.0], h); // node line
+    n[1].atan2(n[0])
+}
+
+/// Sets up an oblate Jupiter (J2 optional) with a single moon inclined 20
+/// degrees on a circular orbit, runs for `orbits` orbits, and returns the
+/// ascending node's angle change (radians).
+fn jupiter_j2_node_drift(j2_enabled: bool, orbits: f64) -> f64 {
+    use solaris_tty::sim::body::{Body, Kind};
+    use solaris_tty::sim::units::G;
+
+    let jupiter_mass = 1.898e27_f64;
+    let re = 7.1492e7_f64;
+    let mu = G * jupiter_mass;
+    let a = 1.0e8_f64;
+    let incl = 20f64.to_radians();
+    let v_circ = (mu / a).sqrt();
+
+    let mut jupiter = Body::new("Jupiter", Kind::Planet, jupiter_mass, re);
+    jupiter.axial_tilt = Some(0.0); // spin axis along the sim Z axis
+    if j2_enabled {
+        jupiter.j2 = Some(0.014736);
+    }
+    let mut moon = Body::new("Moon", Kind::Moon, 1.0, 1.0); // ~massless test body
+    moon.pos = [a * incl.cos(), 0.0, a * incl.sin()];
+    moon.vel = [0.0, v_circ, 0.0];
+
+    let dt = 60.0;
+    let mut world = World::new(vec![jupiter, moon], G, dt, 1, 1.0);
+
+    let period = std::f64::consts::TAU * (a.powi(3) / mu).sqrt();
+    let steps = (period * orbits / dt).round() as u64;
+
+    let node0 = ascending_node(
+        vec_sub(world.bodies[1].pos, world.bodies[0].pos),
+        vec_sub(world.bodies[1].vel, world.bodies[0].vel),
+    );
+    for _ in 0..steps {
+        world.advance();
+    }
+    let node1 = ascending_node(
+        vec_sub(world.bodies[1].pos, world.bodies[0].pos),
+        vec_sub(world.bodies[1].vel, world.bodies[0].vel),
+    );
+    node1 - node0
+}
+
+#[test]
+fn j2_causes_no_node_drift_when_disabled() {
+    let drift = jupiter_j2_node_drift(false, 20.0).abs();
+    assert!(
+        drift < 1e-6,
+        "unperturbed two-body orbit's node should not drift, got {drift} rad"
+    );
+}
+
+#[test]
+fn j2_causes_real_nodal_regression_matching_the_analytic_rate() {
+    use solaris_tty::sim::units::G;
+
+    let orbits = 20.0;
+    let drift = jupiter_j2_node_drift(true, orbits);
+
+    // Regression (negative for a prograde orbit around an oblate primary).
+    assert!(drift < 0.0, "expected nodal regression, got {drift} rad");
+
+    // Analytic rate: dOmega/dt = -1.5 n J2 (Re/a)^2 cos(i) / (1-e^2)^2.
+    let jupiter_mass = 1.898e27_f64;
+    let re = 7.1492e7_f64;
+    let mu = G * jupiter_mass;
+    let a = 1.0e8_f64;
+    let incl = 20f64.to_radians();
+    let n = (mu / a.powi(3)).sqrt();
+    let period = std::f64::consts::TAU / n;
+    let expected_rate = -1.5 * n * 0.014736 * (re / a).powi(2) * incl.cos();
+    let expected_drift = expected_rate * period * orbits;
+
+    let rel_err = (drift - expected_drift).abs() / expected_drift.abs();
+    assert!(
+        rel_err < 0.1,
+        "measured drift {drift} rad vs analytic {expected_drift} rad (rel err {rel_err})"
+    );
+}
+
+/// Runs a tiny/light test body on an initially circular orbit around a
+/// luminous Sun for `orbits` orbits and returns its final semi-major axis.
+fn dust_orbit_after_radiation(luminosity: Option<f64>, orbits: f64) -> f64 {
+    use solaris_tty::sim::body::{Body, Kind};
+    use solaris_tty::sim::orbit::elements;
+
+    let mu = GM_SUN;
+    let r0 = 5.79e10_f64; // Mercury-like distance
+    let v0 = (mu / r0).sqrt();
+
+    let mut sun = Body::new("Sun", Kind::Star, M_SUN, 6.9634e8);
+    sun.luminosity = luminosity;
+    // An extreme low-density "dust" test body -- 1 kg, 1 m radius -- so the
+    // effect is large enough to measure over a short, fast test run rather
+    // than needing to match a real micron-dust decay timescale.
+    let mut dust = Body::new("Dust", Kind::Debris, 1.0, 1.0);
+    dust.pos = [r0, 0.0, 0.0];
+    dust.vel = [0.0, v0, 0.0];
+
+    let dt = 3600.0;
+    let mut world = World::new(vec![sun, dust], G, dt, 1, 1.0);
+    let period = std::f64::consts::TAU * (r0.powi(3) / mu).sqrt();
+    let steps = (period * orbits / dt).round() as u64;
+    for _ in 0..steps {
+        world.advance();
+    }
+    elements(
+        &world.bodies[1],
+        world.bodies[0].pos,
+        world.bodies[0].vel,
+        mu,
+    )
+    .semi_major_axis
+}
+
+#[test]
+fn radiation_pressure_and_pr_drag_shrink_a_small_bodys_orbit() {
+    let r0 = 5.79e10_f64;
+    let a_final = dust_orbit_after_radiation(Some(3.828e26), 50.0);
+    // Real decay over 50 orbits at this luminosity/size is ~0.02% -- small
+    // but clearly nonzero and far above any numerical noise floor (compare
+    // the "no luminosity" control test's <1e-6 relative change).
+    assert!(
+        a_final < r0 * (1.0 - 1e-5),
+        "P-R drag should measurably shrink the orbit: a={a_final} vs r0={r0}"
+    );
+}
+
+#[test]
+fn no_luminosity_means_no_radiation_force() {
+    let r0 = 5.79e10_f64;
+    let a_final = dust_orbit_after_radiation(None, 50.0);
+    assert!(
+        (a_final - r0).abs() / r0 < 1e-6,
+        "no luminosity set should mean no radiation force at all: a={a_final} vs r0={r0}"
+    );
+}
+
 #[test]
 fn hill_radius_matches_earths_known_value() {
     use solaris_tty::sim::orbit::hill_radius;

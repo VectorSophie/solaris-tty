@@ -68,6 +68,8 @@ fn build(scn: Scenario) -> Result<Loaded> {
         b.parent = spec.parent.clone();
         b.axial_tilt = spec.axial_tilt;
         b.rotation_hours = spec.rotation_hours;
+        b.j2 = spec.j2;
+        b.luminosity = spec.luminosity;
         b.ring_inner = spec.ring_inner;
         b.ring_outer = spec.ring_outer;
         b.about = spec.about.clone();

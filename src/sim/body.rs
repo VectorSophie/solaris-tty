@@ -29,12 +29,26 @@ pub struct Body {
     /// Past (position, sim-time) samples for the render trail (newest at back).
     /// The timestamp lets the helical representation offset older points.
     pub trail: VecDeque<([f64; 3], f64)>,
-    /// Descriptive metadata for the details card (no effect on physics).
+    /// Descriptive metadata for the details card. `axial_tilt` also feeds
+    /// the stylized spin-axis direction used by J2 oblateness (see
+    /// `gravity::add_j2_accelerations`) when `j2` is set below -- it is no
+    /// longer purely cosmetic once a body declares a J2 value.
     pub axial_tilt: Option<f64>,
     pub rotation_hours: Option<f64>,
     pub ring_inner: Option<f64>,
     pub ring_outer: Option<f64>,
     pub about: Option<String>,
+    /// Oblateness (second zonal harmonic) coefficient, dimensionless. `None`
+    /// (the common case) means this body contributes no J2 perturbation.
+    /// `radius` doubles as the equatorial radius for the J2 formula.
+    pub j2: Option<f64>,
+    /// Radiant power output, watts -- a *physics* quantity feeding
+    /// `gravity::add_radiation_accelerations`, deliberately kept separate
+    /// from any future render-only "light_intensity" display brightness
+    /// (mixing a display-tuned value into a real force would be a
+    /// correctness bug, even if both start from the same real number).
+    /// `None` means this body radiates no (modeled) force on others.
+    pub luminosity: Option<f64>,
 }
 
 impl Body {
@@ -54,6 +68,8 @@ impl Body {
             ring_inner: None,
             ring_outer: None,
             about: None,
+            j2: None,
+            luminosity: None,
         }
     }
 
@@ -75,6 +91,8 @@ impl Body {
             ring_inner: self.ring_inner,
             ring_outer: self.ring_outer,
             about: self.about.clone(),
+            j2: self.j2,
+            luminosity: self.luminosity,
         }
     }
 

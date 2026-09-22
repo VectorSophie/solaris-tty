@@ -88,6 +88,41 @@ fn chaos_reports_a_divergence_estimate() {
 }
 
 #[test]
+fn lagrange_reports_sun_earth_l1_at_the_real_distance() {
+    let mut w = world();
+    let out = execute(&mut w, 0, "lagrange Sun Earth").unwrap();
+    assert_eq!(out.select, w.find_body("Earth"));
+    let panel = out.panel.unwrap().join("\n");
+    assert!(panel.contains("L1"));
+    assert!(panel.contains("L2"));
+    assert!(panel.contains("L4"));
+    assert!(panel.contains("L5"));
+
+    // Real Sun-Earth L1 sits ~1.5 million km from Earth. Parse it back out
+    // to check the whole real-units pipeline (mass ratio -> CR3BP solve ->
+    // real-distance mapping), not just that the command doesn't crash.
+    let l1_line = panel
+        .lines()
+        .find(|l| l.trim_start().starts_with("L1:"))
+        .unwrap();
+    let sci_str = l1_line.split_whitespace().nth(1).unwrap();
+    let dist_m: f64 = sci_str.parse().unwrap();
+    let expected_km = 1.5e6;
+    assert!(
+        (dist_m / 1000.0 - expected_km).abs() / expected_km < 0.1,
+        "L1 distance {} km, expected ~{expected_km} km",
+        dist_m / 1000.0
+    );
+}
+
+#[test]
+fn lagrange_requires_two_known_bodies() {
+    let mut w = world();
+    assert!(execute(&mut w, 0, "lagrange Sun").is_err());
+    assert!(execute(&mut w, 0, "lagrange Nope Earth").is_err());
+}
+
+#[test]
 fn unknown_command_errors() {
     let mut w = world();
     assert!(execute(&mut w, 0, "frobnicate x=1").is_err());
@@ -147,4 +182,26 @@ fn relativity_output_names_restricted_model_and_energy_proxy() {
     assert!(gr.contains("restricted 1pn"));
     assert!(gr.contains("analytic estimate"));
     assert!(debug.contains("Newtonian energy proxy"));
+}
+
+#[test]
+fn zvc_draws_a_map_with_both_bodies_and_forbidden_cells() {
+    let mut w = world();
+    let out = execute(&mut w, 0, "zvc Sun Earth L1").unwrap();
+    assert_eq!(out.select, w.find_body("Earth"));
+    let panel = out.panel.unwrap();
+    let grid = panel[1..].join("\n");
+    assert!(grid.contains('P'), "primary marker missing");
+    assert!(grid.contains('S'), "secondary marker missing");
+    assert!(grid.contains('.'), "expected some accessible cells");
+    assert!(
+        grid.contains('#'),
+        "expected some forbidden cells at L1's C_J"
+    );
+}
+
+#[test]
+fn zvc_rejects_an_unknown_point_name() {
+    let mut w = world();
+    assert!(execute(&mut w, 0, "zvc Sun Earth L9").is_err());
 }

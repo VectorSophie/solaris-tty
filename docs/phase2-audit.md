@@ -449,7 +449,79 @@ Rendered only when a body literally named "Sun" exists in the scene
 (correctly skips `binary`/`jupiter`, which don't have one). 5 unit tests
 including a large-sample statistical check that gap centres are measurably
 thinner than their neighbors, and a Kepler-period round-trip check.
-- Motion-legibility equal-time trail markers (`motion_tick_count` exists in
-  `QualityParams` but nothing reads it yet) — Stage F.
-- `--quality`/`:quality`/`Q` exist and gate rendering, but no benchmark
-  harness measures the three tiers yet — Stage E.
+
+## Phase 18 Cluster C: J2 oblateness + radiation pressure/P-R drag (done)
+
+Both follow the exact existing extra-force pattern (`add_gr_accelerations`
+as the model): new functions in `gravity.rs`, wired into
+`integrator::forces` as automatic extra passes (no separate opt-in config
+like GR needs -- they activate whenever a body declares `j2`/`luminosity`).
+
+- **J2** (`gravity::add_j2_accelerations`): standard vector form. Spin axis
+  comes from a new `stylized_spin_axis(axial_tilt)` helper in `gravity.rs`
+  (ecliptic-frame, arbitrary azimuth) rather than importing
+  `render::orientation`'s real IAU pole data -- deliberately, to avoid a
+  physics-layer-depends-on-render-layer dependency inversion; documented as
+  an approximation. Real J2 values added to Earth (1.0826e-3), Jupiter
+  (0.014736), Saturn (0.016298) in `solar.toml`. New test constructs a
+  synthetic oblate-Jupiter + inclined-moon system and confirms the measured
+  nodal regression rate matches the analytic formula `dOmega/dt = -1.5 n J2
+  (Re/a)^2 cos(i)` to within 10% -- strong validation, not just "a force
+  exists." A control test confirms zero node drift with J2 disabled.
+  Source recoil is omitted, the same restricted approximation the existing
+  GR correction already uses. Since J2 is a real conservative potential
+  that `diagnostics::total_energy` doesn't account for, any J2-enabled
+  scenario now shows a small (~1e-5%, confirmed via `--check`) spurious
+  energy-drift reading -- documented in `integrator.rs`, not silently
+  wrong.
+- **Radiation pressure + P-R drag** (`gravity::add_radiation_accelerations`,
+  one combined function per the research doc's recommendation, matching
+  REBOUNDx's own bundling): standard Robertson-1937 vector form, perfect
+  absorber assumed. New `Body.luminosity` field, deliberately kept separate
+  from any future render-only brightness value (mixing a display-tuned
+  number into a real force would be a correctness bug). Not applied to any
+  current scenario body -- genuinely negligible for every real body already
+  in `solar.toml`, and the stylized belt is deliberately non-gravitating
+  and outside `World::bodies` per the belt research. Tested with a
+  synthetic low-density test body: confirms measurable secular orbital
+  decay (semi-major axis shrinks over 50 orbits) when a luminosity is set,
+  and confirms *zero* effect when it isn't (control test).
+
+## Phase 18 Cluster B: CR3BP, Lagrange points, zero-velocity curves (done)
+
+New self-contained module `sim::cr3bp.rs` (deliberately not an extension of
+the general N-body integrator -- CR3BP is a different, simplified model).
+Documents its sign/scale convention explicitly (`C_J = 2*Omega - v^2`)
+since sources disagree on this. L1/L2/L3 solved via Newton's method
+(numerical derivative) on the collinear-equilibrium condition; L4/L5 exact
+closed form. Real, rigorous tests: L4/L5 verified as genuine equilateral
+triangles with the primaries (r1=r2=1 to 1e-9), L1/L2/L3 verified as
+genuine equilibria (potential gradient ~0), and the textbook Jacobi-constant
+ordering `C_J(L1) > C_J(L2) > C_J(L3) > C_J(L4) = C_J(L5)` confirmed --
+none of this depends on trusting an external tabulated number I couldn't
+independently re-derive.
+
+Wired to real scenario state with two new commands:
+- **`:lagrange <primary> <secondary>`**: solves CR3BP for the pair's actual
+  current mass ratio and separation, reports each Lagrange point as a real
+  distance from the secondary. Test confirms the real Sun-Earth L1 comes
+  out within 10% of the actual ~1.5 million km (where SOHO/DSCOVR really
+  sit) -- validates the whole pipeline (real masses -> CR3BP -> real
+  units), not just that CR3BP math is self-consistent in isolation.
+- **`:zvc <primary> <secondary> <L1-L5>`**: a 61x25 ASCII zero-velocity-curve
+  map (accessible `.` / forbidden `#` / bodies `P`/`S`) at that critical
+  point's Jacobi constant, reusing the existing plain-text trace panel --
+  deliberately skips building new braille/contour rendering machinery for
+  this, since the physics (`Cr3bp::is_accessible`) is the part that needed
+  rigor and the ASCII grid already reads as a recognizable zero-velocity
+  boundary shape (visually spot-checked: a forbidden band opening exactly
+  at the L1 neck between the two bodies, as expected).
+
+### Remaining from the Phase 18 research
+
+- Tides (dynamical) -- rated "large" in the research doc, needs an
+  architecture decision (does spin become part of `Body`'s integrated
+  state?) before starting; deliberately not bundled into Clusters A/B/C.
+- JPL Horizons validation -- low urgency; the highest-leverage numbers
+  (body orientation constants) were already independently cross-checked
+  this session via IAU WGCCRE directly.
