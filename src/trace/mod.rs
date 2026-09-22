@@ -4,8 +4,9 @@
 //! Traces are plain `Vec<String>` lines so the UI can box them. Compact vs
 //! expanded is chosen per call; debug lines come from world diagnostics.
 
+use crate::sim::diagnostics::{lyapunov_exponent_estimate, shadow_divergence};
 use crate::sim::gravity::strongest_acceleration_source;
-use crate::sim::orbit::elements;
+use crate::sim::orbit::{elements, hill_radius, Class};
 use crate::sim::World;
 
 /// Barycentric-correction trace shown at scenario load.
@@ -72,6 +73,111 @@ pub fn inspect_lines(world: &World, i: usize, expanded: bool) -> Vec<String> {
     out.push(format!("  |v| = {} m/s", sci(e.speed)));
     out.push(format!("  e   = {:.3}", e.eccentricity));
     out.push(format!("  {}", e.status()));
+
+    // Hill sphere of the attractor `a`, relative to *its* own parent (if
+    // any): is `b` actually inside the region where `a`'s gravity dominates
+    // over whatever `a` itself orbits?
+    if let Some(grand) = world.orbital_reference(a) {
+        let g_body = &world.bodies[grand];
+        let a_elements = elements(att, g_body.pos, g_body.vel, world.pair_mu(a, grand));
+        let r_hill = hill_radius(
+            a_elements.semi_major_axis,
+            a_elements.eccentricity,
+            att.mass,
+            g_body.mass,
+        );
+        let inside = e.r < r_hill;
+        out.push(String::new());
+        out.push(format!(
+            "  R_Hill({}) = {} m -- {} is {}",
+            att.name,
+            sci(r_hill),
+            b.name,
+            if inside {
+                "inside it (bound to it, not the Sun)"
+            } else {
+                "OUTSIDE it"
+            }
+        ));
+    }
+    out
+}
+
+/// Walk the declared orbital-parent chain from body `i` outward (e.g.
+/// Moon -> Earth -> Sun), reporting whether each link is actually
+/// gravitationally bound rather than assuming the scenario-authored
+/// `parent` field is automatically correct.
+pub fn hierarchy_lines(world: &World, i: usize) -> Vec<String> {
+    let mut out = vec![format!("Hierarchical binding: {}", world.bodies[i].name)];
+    let mut chain = vec![i];
+    let mut current = i;
+    while let Some(parent) = world.orbital_reference(current) {
+        chain.push(parent);
+        current = parent;
+        if chain.len() > 10 {
+            break; // guard against a malformed parent cycle
+        }
+    }
+    if chain.len() == 1 {
+        out.push("  (no declared orbital reference)".into());
+        return out;
+    }
+    for pair in chain.windows(2) {
+        let (child, parent) = (pair[0], pair[1]);
+        let e = elements(
+            &world.bodies[child],
+            world.bodies[parent].pos,
+            world.bodies[parent].vel,
+            world.pair_mu(child, parent),
+        );
+        let status = if e.class == Class::Bound {
+            "bound"
+        } else {
+            "NOT bound -- declared parent doesn't match the physics"
+        };
+        out.push(format!(
+            "  {} -> {} ({status})",
+            world.bodies[child].name, world.bodies[parent].name
+        ));
+    }
+    out
+}
+
+/// Shadow-trajectory chaos estimate for body `i`: perturb its position by a
+/// numerically-real (not sub-ULP) nudge, run a shadow copy of `world`
+/// forward, and report the fitted exponential-divergence rate. This runs
+/// its own bounded simulation, independent of the live world's rewind
+/// history, so it does not affect the world being inspected.
+pub fn chaos_lines(world: &World, i: usize) -> Vec<String> {
+    const STEPS: u32 = 2000;
+    const SAMPLE_EVERY: u32 = 10;
+    const NUDGE_M: f64 = 1.0; // metres; see diagnostics::shadow_divergence's note on ULP
+
+    let name = world.bodies[i].name.clone();
+    // Chaos characterization doesn't need production integration fidelity;
+    // coarsen substeps so this stays interactive-speed on real scenarios
+    // (solar.toml's 240 substeps/step would otherwise take ~20s here).
+    let mut coarse = world.clone();
+    coarse.substeps = 1;
+    let samples = shadow_divergence(&coarse, i, NUDGE_M, STEPS, SAMPLE_EVERY);
+    let mut out = vec![format!("Shadow-trajectory chaos estimate: {name}")];
+    out.push(format!(
+        "  {NUDGE_M} m nudge, {STEPS} steps, sampled every {SAMPLE_EVERY}"
+    ));
+    match lyapunov_exponent_estimate(&samples) {
+        Some(lambda) if lambda > 1e-9 => {
+            let lyapunov_time_days = 1.0 / lambda / 86_400.0;
+            out.push(format!("  λ ≈ {lambda:.3e} /s  (exponential divergence)"));
+            out.push(format!(
+                "  Lyapunov time ≈ {lyapunov_time_days:.1} days -- chaotic on that timescale"
+            ));
+        }
+        Some(lambda) => {
+            out.push(format!("  λ ≈ {lambda:.3e} /s -- bounded, not exponential"));
+            out.push("  no measurable chaos over this run".into());
+        }
+        None => out.push("  not enough separation data to fit a slope".into()),
+    }
     out
 }
 

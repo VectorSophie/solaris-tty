@@ -26,6 +26,8 @@ pub fn execute(world: &mut World, selected: usize, line: &str) -> Result<Outcome
     match cmd {
         "spawn" => spawn(world, parts),
         "inspect" => inspect(world, parts),
+        "hierarchy" => hierarchy(world, selected, parts),
+        "chaos" => chaos(world, selected, parts),
         "set" => set(world, selected, parts),
         "" => Err("empty command".into()),
         other => Err(format!("unknown command: {other}")),
@@ -141,6 +143,54 @@ fn inspect<'a>(world: &World, mut parts: impl Iterator<Item = &'a str>) -> Resul
         .ok_or_else(|| format!("no body named '{name}'"))?;
     Ok(Outcome {
         panel: Some(trace::inspect_lines(world, i, true)),
+        select: Some(i),
+    })
+}
+
+/// `:hierarchy [name]` walks the declared orbital-parent chain (e.g.
+/// Moon -> Earth -> Sun), defaulting to the selected body.
+fn hierarchy<'a>(
+    world: &World,
+    selected: usize,
+    mut parts: impl Iterator<Item = &'a str>,
+) -> Result<Outcome, String> {
+    let i = match parts.next() {
+        Some(name) => world
+            .find_body(name)
+            .ok_or_else(|| format!("no body named '{name}'"))?,
+        None => {
+            if selected >= world.bodies.len() {
+                return Err("no body selected".into());
+            }
+            selected
+        }
+    };
+    Ok(Outcome {
+        panel: Some(trace::hierarchy_lines(world, i)),
+        select: Some(i),
+    })
+}
+
+/// `:chaos [name]` runs a shadow-trajectory divergence estimate for the
+/// named body (or the selected one), defaulting to the selected body.
+fn chaos<'a>(
+    world: &World,
+    selected: usize,
+    mut parts: impl Iterator<Item = &'a str>,
+) -> Result<Outcome, String> {
+    let i = match parts.next() {
+        Some(name) => world
+            .find_body(name)
+            .ok_or_else(|| format!("no body named '{name}'"))?,
+        None => {
+            if selected >= world.bodies.len() {
+                return Err("no body selected".into());
+            }
+            selected
+        }
+    };
+    Ok(Outcome {
+        panel: Some(trace::chaos_lines(world, i)),
         select: Some(i),
     })
 }

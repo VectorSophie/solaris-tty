@@ -24,6 +24,9 @@ pub struct Elements {
     pub eccentricity: f64,
     pub semi_major_axis: f64, // −mu/(2ε); +inf-ish for ε→0, negative for hyperbolic
     pub inclination: f64,     // radians, relative to the sim XY (ecliptic) plane
+    /// Longitude of periapsis in the sim XY plane, radians (direction of
+    /// the eccentricity vector). Meaningless (0.0) for a circular orbit.
+    pub periapsis_longitude: f64,
     pub class: Class,
 }
 
@@ -50,6 +53,7 @@ pub fn elements(
         e_vec[k] = (c1 * r_vec[k] - rv * v_vec[k]) / mu;
     }
     let eccentricity = vec_len(e_vec);
+    let periapsis_longitude = e_vec[1].atan2(e_vec[0]);
 
     let semi_major_axis = if specific_energy != 0.0 {
         -mu / (2.0 * specific_energy)
@@ -85,8 +89,55 @@ pub fn elements(
         eccentricity,
         semi_major_axis,
         inclination,
+        periapsis_longitude,
         class,
     }
+}
+
+/// Hill-sphere radius: the distance from a body (mass `m`, orbiting an
+/// attractor of mass `m_attractor` with semi-major axis `a` and eccentricity
+/// `e`) within which its own gravity dominates -- e.g. the region a moon
+/// must stay inside to remain bound to its planet rather than the Sun.
+/// Uses the pericenter-distance form `a(1-e)`, stricter than the common
+/// circular-orbit approximation that drops the `(1-e)` factor.
+pub fn hill_radius(a: f64, e: f64, m: f64, m_attractor: f64) -> f64 {
+    a * (1.0 - e) * (m / (3.0 * m_attractor)).cbrt()
+}
+
+/// Greatest common divisor, for reducing a resonance ratio to lowest terms.
+fn gcd(a: u32, b: u32) -> u32 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
+}
+
+/// Detect a mean-motion resonance between two orbital periods (seconds):
+/// the smallest-denominator `(p, q)` with `q/p` within `tolerance` (relative)
+/// of `period_outer / period_inner`, searching `p, q` up to `max_int`.
+/// `None` if no ratio that small matches within tolerance.
+pub fn resonance(
+    period_inner: f64,
+    period_outer: f64,
+    tolerance: f64,
+    max_int: u32,
+) -> Option<(u32, u32)> {
+    let ratio = period_outer / period_inner;
+    let mut best: Option<(u32, u32, f64)> = None;
+    for q in 1..=max_int {
+        for p in 1..=max_int {
+            if gcd(p, q) != 1 {
+                continue;
+            }
+            let candidate = q as f64 / p as f64;
+            let err = (candidate - ratio).abs() / ratio;
+            if err < tolerance && best.is_none_or(|(_, _, best_err)| err < best_err) {
+                best = Some((p, q, err));
+            }
+        }
+    }
+    best.map(|(p, q, _)| (p, q))
 }
 
 impl Elements {

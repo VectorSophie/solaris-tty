@@ -302,6 +302,33 @@ fn jupiter_has_bound_galilean_moons() {
 }
 
 #[test]
+fn galilean_moons_show_the_real_laplace_resonance() {
+    use solaris_tty::sim::orbit::{elements, resonance};
+    let w = &solaris_tty::scenario::from_str(solaris_tty::scenario_toml("jupiter").unwrap())
+        .unwrap()
+        .world;
+    let period_of = |name: &str| {
+        let i = w.find_body(name).unwrap();
+        let jup = w.orbital_reference(i).unwrap();
+        elements(
+            &w.bodies[i],
+            w.bodies[jup].pos,
+            w.bodies[jup].vel,
+            w.pair_mu(i, jup),
+        )
+        .period()
+        .unwrap()
+    };
+    let io = period_of("Io");
+    let europa = period_of("Europa");
+    let ganymede = period_of("Ganymede");
+
+    // The real Laplace resonance: Io:Europa ~= 1:2, Europa:Ganymede ~= 1:2.
+    assert_eq!(resonance(io, europa, 0.05, 6), Some((1, 2)));
+    assert_eq!(resonance(europa, ganymede, 0.05, 6), Some((1, 2)));
+}
+
+#[test]
 fn triton_orbits_neptune_retrograde() {
     use solaris_tty::sim::orbit::{elements, Class};
     let w = &solaris_tty::scenario::from_str(SOLAR_TOML).unwrap().world;

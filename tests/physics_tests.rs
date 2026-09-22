@@ -292,6 +292,7 @@ fn analytic_mercury_precession_formula_matches_gr_value() {
         eccentricity: e,
         semi_major_axis: a,
         inclination: 0.0,
+        periapsis_longitude: 0.0,
         class: Class::Bound,
     };
     let arcsec = els.gr_precession_arcsec_per_century(C_LIGHT).unwrap();
@@ -398,4 +399,170 @@ fn surface_intersection_is_not_described_as_decay() {
     assert!(text.contains("osculating"));
     assert!(!text.contains("decay"));
     assert!(!text.contains("will strike"));
+}
+
+#[test]
+fn hill_radius_matches_earths_known_value() {
+    use solaris_tty::sim::orbit::hill_radius;
+
+    // Earth's real Hill radius is ~1.5 million km (~0.01 AU).
+    let r_hill = hill_radius(AU, 0.0167, 5.9722e24, M_SUN);
+    let expected = 1.5e9;
+    assert!(
+        (r_hill - expected).abs() / expected < 0.05,
+        "R_Hill = {r_hill} m, expected ~{expected} m"
+    );
+}
+
+#[test]
+fn hill_radius_shrinks_with_eccentricity_and_grows_with_satellite_mass() {
+    use solaris_tty::sim::orbit::hill_radius;
+
+    let earth_mass = 5.9722e24;
+    let circular = hill_radius(AU, 0.0, earth_mass, M_SUN);
+    let eccentric = hill_radius(AU, 0.5, earth_mass, M_SUN);
+    assert!(eccentric < circular, "pericenter form should shrink with e");
+
+    let heavier = hill_radius(AU, 0.0, earth_mass * 10.0, M_SUN);
+    assert!(
+        heavier > circular,
+        "a more massive satellite has a bigger Hill sphere"
+    );
+}
+
+#[test]
+fn resonance_detects_a_known_small_integer_ratio() {
+    use solaris_tty::sim::orbit::resonance;
+
+    // Io:Europa is a real ~1:2 mean-motion resonance.
+    let io_period = 1.769 * 86_400.0;
+    let europa_period = 3.551 * 86_400.0;
+    assert_eq!(resonance(io_period, europa_period, 0.01, 10), Some((1, 2)));
+}
+
+#[test]
+fn resonance_returns_none_for_an_unrelated_ratio() {
+    use solaris_tty::sim::orbit::resonance;
+
+    // An irrational-ish ratio shouldn't match any small p:q within a tight tolerance.
+    assert_eq!(resonance(1.0, std::f64::consts::PI, 0.001, 10), None);
+}
+
+/// Measured periapsis-drift rate (arcsec/century) for a Sun+Mercury world
+/// over `orbits` orbits, from a linear fit of the osculating periapsis
+/// longitude vs time (total drift stays far below 2*pi over this run, so no
+/// angle-unwrapping is needed).
+fn measured_precession_arcsec_per_century(gr_enabled: bool, dt: f64, orbits: f64) -> f64 {
+    use solaris_tty::sim::orbit::elements;
+    use solaris_tty::sim::units::{G, M_SUN};
+
+    let mu = G * M_SUN;
+    let a = 5.790905e10_f64;
+    let e_ecc = 0.205630_f64;
+    let r0 = a * (1.0 - e_ecc);
+    let v0 = (mu * (2.0 / r0 - 1.0 / a)).sqrt();
+
+    let sun = Body::new("Sun", Kind::Star, M_SUN, 6.9634e8);
+    let mut mercury = Body::new("Mercury", Kind::Planet, 3.3011e23, 2.4397e6);
+    mercury.pos = [r0, 0.0, 0.0];
+    mercury.vel = [0.0, v0, 0.0];
+
+    let mut world = World::new(vec![sun, mercury], G, dt, 1, 1.0);
+    if gr_enabled {
+        world.set_relativity(true, "Sun".into(), vec!["Mercury".into()]);
+    }
+
+    let period = 2.0 * std::f64::consts::PI * (a.powi(3) / mu).sqrt();
+    let steps = (period * orbits / dt).round() as u64;
+    let sample_every = ((period / dt) / 8.0).round().max(1.0) as u64; // ~8 samples/orbit
+
+    let mut samples: Vec<(f64, f64)> = Vec::new();
+    for step in 0..steps {
+        if step % sample_every == 0 {
+            let e = elements(
+                &world.bodies[1],
+                world.bodies[0].pos,
+                world.bodies[0].vel,
+                mu,
+            );
+            samples.push((world.time, e.periapsis_longitude));
+        }
+        world.advance();
+    }
+
+    let n = samples.len() as f64;
+    let mean_t: f64 = samples.iter().map(|(t, _)| t).sum::<f64>() / n;
+    let mean_a: f64 = samples.iter().map(|(_, a)| a).sum::<f64>() / n;
+    let (mut num, mut den) = (0.0, 0.0);
+    for &(t, a) in &samples {
+        num += (t - mean_t) * (a - mean_a);
+        den += (t - mean_t).powi(2);
+    }
+    let slope_rad_per_sec = num / den;
+    let rad_to_arcsec = 180.0 / std::f64::consts::PI * 3600.0;
+    let seconds_per_century = 100.0 * 365.25 * 86_400.0;
+    slope_rad_per_sec * rad_to_arcsec * seconds_per_century
+}
+
+#[test]
+fn integrated_mercury_precession_matches_analytic_gr_value_approximately() {
+    // Unlike `analytic_mercury_precession_formula_matches_gr_value` (which
+    // only compares two formulas), this runs the real leapfrog+GR
+    // integrator for many orbits and measures the perihelion's actual
+    // drift from the trajectory itself.
+    //
+    // A finite timestep gives even a pure Newtonian two-body orbit a small
+    // *numerical* apsidal drift, which at a test-practical dt turns out to
+    // dominate the tiny (42.98"/century) relativistic signal -- confirmed
+    // empirically (a first version of this test measured -1327"/century
+    // with GR on, i.e. almost entirely numerical drift, wrong sign
+    // included). Differencing GR-on against an otherwise-identical GR-off
+    // run cancels that common numerical drift and isolates the actual GR
+    // contribution.
+    let dt = 3600.0;
+    let orbits = 300.0;
+    let with_gr = measured_precession_arcsec_per_century(true, dt, orbits);
+    let without_gr = measured_precession_arcsec_per_century(false, dt, orbits);
+    let gr_contribution = with_gr - without_gr;
+
+    assert!(
+        gr_contribution > 0.0,
+        "GR contribution should be prograde, got {gr_contribution}\"/century (with={with_gr}, without={without_gr})"
+    );
+    assert!(
+        (gr_contribution - 42.98).abs() < 20.0,
+        "measured GR contribution {gr_contribution}\"/century vs analytic 42.98\"/century"
+    );
+}
+
+#[test]
+fn shadow_trajectory_diverges_exponentially_in_the_packed_unstable_scenario() {
+    use solaris_tty::sim::diagnostics::{lyapunov_exponent_estimate, shadow_divergence};
+
+    let world = solaris_tty::scenario::from_str(solaris_tty::scenario_toml("unstable").unwrap())
+        .unwrap()
+        .world;
+    // Nudge one planet by a nanometre and watch the two trajectories split.
+    let samples = shadow_divergence(&world, 1, 1.0, 4000, 20);
+    let lambda = lyapunov_exponent_estimate(&samples).expect("enough samples to fit a slope");
+    assert!(
+        lambda > 0.0,
+        "expected exponential (chaotic) divergence, got slope {lambda}"
+    );
+}
+
+#[test]
+fn shadow_trajectory_stays_bounded_on_a_stable_circular_orbit() {
+    use solaris_tty::sim::diagnostics::{lyapunov_exponent_estimate, shadow_divergence};
+
+    let world = sun_and_body(1.0, 1.0);
+    let samples = shadow_divergence(&world, 1, 1.0, 4000, 20);
+    let lambda = lyapunov_exponent_estimate(&samples).expect("enough samples to fit a slope");
+    // A near-Keplerian two-body orbit isn't chaotic: divergence should grow
+    // at most linearly, not exponentially, so the fitted ln-separation
+    // slope should be close to flat compared to the chaotic case above.
+    assert!(
+        lambda < 1e-6,
+        "expected near-flat (non-chaotic) divergence, got slope {lambda}"
+    );
 }

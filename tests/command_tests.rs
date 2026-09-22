@@ -60,6 +60,34 @@ fn inspect_selects_named_body() {
 }
 
 #[test]
+fn hierarchy_shows_the_declared_parent_chain() {
+    let mut w = world();
+    let out = execute(&mut w, 0, "hierarchy Moon").unwrap();
+    assert_eq!(out.select, w.find_body("Moon"));
+    let panel = out.panel.unwrap().join("\n");
+    assert!(panel.contains("Moon -> Earth"));
+    assert!(panel.contains("Earth -> Sun"));
+    assert!(panel.contains("bound"));
+}
+
+#[test]
+fn hierarchy_defaults_to_the_selected_body() {
+    let mut w = world();
+    let earth = w.find_body("Earth").unwrap();
+    let out = execute(&mut w, earth, "hierarchy").unwrap();
+    assert_eq!(out.select, Some(earth));
+}
+
+#[test]
+fn chaos_reports_a_divergence_estimate() {
+    let mut w = world();
+    let out = execute(&mut w, 0, "chaos Mercury").unwrap();
+    assert_eq!(out.select, w.find_body("Mercury"));
+    let panel = out.panel.unwrap().join("\n");
+    assert!(panel.contains("Shadow-trajectory chaos estimate"));
+}
+
+#[test]
 fn unknown_command_errors() {
     let mut w = world();
     assert!(execute(&mut w, 0, "frobnicate x=1").is_err());

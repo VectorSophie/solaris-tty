@@ -390,6 +390,51 @@ Added the two bodies the spec names as "strong candidates":
 energy conservation and all other scenario tests still pass unchanged
 (3 more O(n^2) gravity pairs on a body count this small is immaterial).
 
+## Phase 18 Cluster A: independent advanced-science diagnostics (done)
+
+Per `docs/phase2-research-advanced-science.md`'s recommended order, the five
+independent, no-new-force-model items:
+
+- **Hill-sphere diagnostics** (`orbit::hill_radius`, pericenter-distance
+  form `a(1-e)(m/3M)^(1/3)`). Wired into `:inspect`: shows the attractor's
+  own Hill radius relative to *its* parent and whether the inspected body
+  is actually inside it (e.g. inspecting the Moon shows Earth's ~1.5
+  million km Hill radius and confirms the Moon sits well inside it).
+- **Resonance diagnostics** (`orbit::resonance`, smallest-denominator p:q
+  search over period ratios). New test confirms the real Io:Europa and
+  Europa:Ganymede ~1:2 Laplace resonance already present in `jupiter.toml`
+  -- validates physics the scenario already had, not new physics.
+- **Hierarchical binding** (`trace::hierarchy_lines`, new `:hierarchy`
+  command): walks the declared parent chain (e.g. Moon -> Earth -> Sun)
+  and checks each link is *actually* gravitationally bound, not just
+  scenario-authored.
+- **Chaos / shadow trajectory** (`sim::diagnostics::shadow_divergence` +
+  `lyapunov_exponent_estimate`, new `:chaos` command): perturbs a body by a
+  numerically-real nudge (found the hard way -- the research doc's
+  suggested "nanometre" nudge is silently a no-op at f64 precision for an
+  AU-scale position; 1 metre is both physically negligible and
+  representable) and fits an exponential-divergence rate from a shadow
+  copy. Confirmed `unstable.toml` measurably chaotic (positive Lyapunov
+  exponent) and a plain circular orbit is not. `World` gained `#[derive(
+  Clone)]` to support running the shadow copy.
+- **Integrated Mercury precession validation**: the existing test only
+  compared two formulas: never ran the integrator. The new test does --
+  Sun+Mercury, GR on, ~300 real integrated orbits, periapsis longitude
+  fitted by linear regression against time. First attempt measured
+  -1327"/century (wrong sign, 31x too large): a finite timestep gives even
+  a pure Newtonian orbit numerical apsidal drift that swamps the tiny real
+  42.98"/century GR signal. Fixed by differencing GR-on against an
+  otherwise-identical GR-off run of the same duration, which cancels the
+  common numerical drift and isolates the actual GR contribution --
+  correctly prograde and within tolerance of 42.98"/century.
+
+All interactive commands run in well under a second even on real scenarios
+(the chaos diagnostic initially took ~20s on `solar.toml`'s real 240-
+substep timestep; fixed by coarsening substeps for the diagnostic's own
+internal shadow run, matching the "coarsen integration for
+speed/measurement, not for the answer" pattern used earlier this session
+for the periapsis/apoapsis motion-marker test).
+
 **Stylized asteroid belt: now implemented** (`render/belt.rs`), after
 dedicated research (`docs/phase2-research-belt.md`: Kirkwood gap locations
 and Jupiter resonances, real belt zone structure, Rayleigh eccentricity/

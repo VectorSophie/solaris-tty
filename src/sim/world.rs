@@ -35,6 +35,7 @@ pub struct Collision {
     pub removed: usize,
 }
 
+#[derive(Clone)]
 pub struct World {
     pub bodies: Vec<Body>,
     pub g: f64,
