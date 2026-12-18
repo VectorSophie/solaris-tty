@@ -4,7 +4,7 @@
 //! ([`SurfaceModel::Earth`], [`SurfaceModel::Jupiter`]) — everything else
 //! stays a plain shaded sphere.
 
-use crossterm::style::Color;
+use vcts_ttylib::Color;
 
 use super::earth_mask;
 
@@ -35,24 +35,12 @@ pub fn albedo(model: SurfaceModel, lat_deg: f64, lon_deg: f64, jd: f64) -> Color
 
 fn earth_albedo(lat_deg: f64, lon_deg: f64) -> Color {
     if lat_deg.abs() > 75.0 {
-        return Color::Rgb {
-            r: 225,
-            g: 230,
-            b: 235,
-        }; // polar ice
+        return Color::Rgb(225, 230, 235); // polar ice
     }
     if earth_mask::is_land(lat_deg, lon_deg) {
-        Color::Rgb {
-            r: 90,
-            g: 120,
-            b: 60,
-        }
+        Color::Rgb(90, 120, 60)
     } else {
-        Color::Rgb {
-            r: 35,
-            g: 70,
-            b: 120,
-        }
+        Color::Rgb(35, 70, 120)
     }
 }
 
@@ -73,11 +61,7 @@ fn jupiter_albedo(lat_deg: f64, lon_deg: f64, jd: f64) -> Color {
     let dlat = lat_deg - GRS_LAT_DEG;
     let in_grs = (dlon / GRS_HALF_LON_DEG).powi(2) + (dlat / GRS_HALF_LAT_DEG).powi(2) <= 1.0;
     if in_grs {
-        return Color::Rgb {
-            r: 200,
-            g: 100,
-            b: 70,
-        };
+        return Color::Rgb(200, 100, 70);
     }
     // Broad belts/zones sized roughly to real System III latitude ranges
     // (docs/phase2-research.md): EZ ~ +-6, NEB/SEB ~ 6-17, then alternating
@@ -92,17 +76,9 @@ fn jupiter_albedo(lat_deg: f64, lon_deg: f64, jd: f64) -> Color {
         (((a - 17.0) / 12.0) as i64) % 2 == 0
     };
     if dark {
-        Color::Rgb {
-            r: 175,
-            g: 120,
-            b: 80,
-        }
+        Color::Rgb(175, 120, 80)
     } else {
-        Color::Rgb {
-            r: 225,
-            g: 195,
-            b: 155,
-        }
+        Color::Rgb(225, 195, 155)
     }
 }
 
@@ -123,22 +99,8 @@ mod tests {
 
     #[test]
     fn africa_is_land_pacific_is_ocean() {
-        assert_eq!(
-            earth_albedo(0.0, 20.0),
-            Color::Rgb {
-                r: 90,
-                g: 120,
-                b: 60
-            }
-        );
-        assert_eq!(
-            earth_albedo(0.0, 200.0),
-            Color::Rgb {
-                r: 35,
-                g: 70,
-                b: 120
-            }
-        );
+        assert_eq!(earth_albedo(0.0, 20.0), Color::Rgb(90, 120, 60));
+        assert_eq!(earth_albedo(0.0, 200.0), Color::Rgb(35, 70, 120));
     }
 
     #[test]

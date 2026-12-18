@@ -7,13 +7,14 @@
 
 use std::collections::VecDeque;
 
-use crossterm::style::Color;
 use glam::{Mat3, Mat4, Vec3, Vec4};
+use vcts_ttylib::Color;
 
 use super::belt;
 use super::camera::Camera;
 use super::framebuffer::FrameBuffer;
 use super::orientation::{self, UniformOrientation};
+use super::palette;
 use super::scale::{
     render_radius, render_vector_to_sim, sim_vector_to_render, world_to_render, ScaleMode,
 };
@@ -429,11 +430,7 @@ pub fn render(
     // (see render::belt) -- meaningless in scenarios like binary/jupiter. ---
     if let Some(sun) = world.bodies.iter().find(|b| b.name == "Sun") {
         let mu = world.g * sun.mass;
-        let belt_col = dim(Color::Rgb {
-            r: 170,
-            g: 150,
-            b: 120,
-        });
+        let belt_col = dim(Color::Rgb(170, 150, 120));
         for p in belt {
             let pos = belt::position_at(p, mu, world.time);
             let rp = world_to_render(mode, frame_world(rep, pos, ref_cur));
@@ -579,15 +576,7 @@ pub fn render(
                         let nz = (1.0 - r2).max(0.0).sqrt();
                         let color = if emissive {
                             // Hot core: lighten toward white near the centre.
-                            mix(
-                                base,
-                                Color::Rgb {
-                                    r: 255,
-                                    g: 255,
-                                    b: 255,
-                                },
-                                nz * 0.5,
-                            )
+                            mix(base, Color::Rgb(255, 255, 255), nz * 0.5)
                         } else {
                             let normal = Vec3::new(nx, -ny, nz); // screen y is down
                             let s = (params.ambient_light
@@ -668,7 +657,7 @@ pub fn render(
                                 cyi as u16,
                                 &ch.to_string(),
                                 scale(cell_base, bright),
-                                Color::Reset,
+                                Color::Default,
                             );
                         }
                     }
@@ -682,11 +671,11 @@ pub fn render(
             let ly = (cy / 2.0) as i32; // pixel row → cell row
             if fb.in_bounds(lx, ly) {
                 let lc = if bi == selected {
-                    Color::White
+                    palette::WHITE
                 } else {
                     dim(base)
                 };
-                fb.write_str(lx as u16, ly as u16, &b.name, lc, Color::Reset);
+                fb.write_str(lx as u16, ly as u16, &b.name, lc, Color::Default);
             }
         }
     }
@@ -735,100 +724,41 @@ fn edge_px(mvp: &Mat4, center: Vec3, offset: Vec3, cx: f32, cy: f32, w: f32, ph:
 
 pub fn body_color(name: &str, kind: Kind) -> Color {
     match name {
-        "Sun" => Color::Rgb {
-            r: 255,
-            g: 220,
-            b: 90,
-        },
-        "Mercury" => Color::Rgb {
-            r: 170,
-            g: 160,
-            b: 150,
-        },
-        "Venus" => Color::Rgb {
-            r: 220,
-            g: 190,
-            b: 120,
-        },
-        "Earth" => Color::Rgb {
-            r: 90,
-            g: 150,
-            b: 235,
-        },
-        "Mars" => Color::Rgb {
-            r: 210,
-            g: 100,
-            b: 60,
-        },
-        "Jupiter" => Color::Rgb {
-            r: 210,
-            g: 170,
-            b: 120,
-        },
-        "Saturn" => Color::Rgb {
-            r: 225,
-            g: 200,
-            b: 140,
-        },
-        "Uranus" => Color::Rgb {
-            r: 140,
-            g: 220,
-            b: 220,
-        },
-        "Neptune" => Color::Rgb {
-            r: 90,
-            g: 120,
-            b: 230,
-        },
+        "Sun" => Color::Rgb(255, 220, 90),
+        "Mercury" => Color::Rgb(170, 160, 150),
+        "Venus" => Color::Rgb(220, 190, 120),
+        "Earth" => Color::Rgb(90, 150, 235),
+        "Mars" => Color::Rgb(210, 100, 60),
+        "Jupiter" => Color::Rgb(210, 170, 120),
+        "Saturn" => Color::Rgb(225, 200, 140),
+        "Uranus" => Color::Rgb(140, 220, 220),
+        "Neptune" => Color::Rgb(90, 120, 230),
         _ => match kind {
-            Kind::Star => Color::Rgb {
-                r: 255,
-                g: 240,
-                b: 200,
-            },
-            Kind::Moon => Color::Rgb {
-                r: 180,
-                g: 180,
-                b: 180,
-            },
-            _ => Color::Rgb {
-                r: 160,
-                g: 200,
-                b: 160,
-            },
+            Kind::Star => Color::Rgb(255, 240, 200),
+            Kind::Moon => Color::Rgb(180, 180, 180),
+            _ => Color::Rgb(160, 200, 160),
         },
     }
 }
 
 fn scale(c: Color, f: f32) -> Color {
     match c {
-        Color::Rgb { r, g, b } => Color::Rgb {
-            r: (r as f32 * f) as u8,
-            g: (g as f32 * f) as u8,
-            b: (b as f32 * f) as u8,
-        },
+        Color::Rgb(r, g, b) => Color::Rgb(
+            (r as f32 * f) as u8,
+            (g as f32 * f) as u8,
+            (b as f32 * f) as u8,
+        ),
         other => other,
     }
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {
     match (a, b) {
-        (
-            Color::Rgb {
-                r: r1,
-                g: g1,
-                b: b1,
-            },
-            Color::Rgb {
-                r: r2,
-                g: g2,
-                b: b2,
-            },
-        ) => Color::Rgb {
-            r: (r1 as f32 * (1.0 - t) + r2 as f32 * t) as u8,
-            g: (g1 as f32 * (1.0 - t) + g2 as f32 * t) as u8,
-            b: (b1 as f32 * (1.0 - t) + b2 as f32 * t) as u8,
-        },
+        (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => Color::Rgb(
+            (r1 as f32 * (1.0 - t) + r2 as f32 * t) as u8,
+            (g1 as f32 * (1.0 - t) + g2 as f32 * t) as u8,
+            (b1 as f32 * (1.0 - t) + b2 as f32 * t) as u8,
+        ),
         _ => a,
     }
 }

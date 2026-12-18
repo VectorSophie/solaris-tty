@@ -1,20 +1,21 @@
 //! Interactive app loop: load scenario, fly the camera, render, inspect.
 
 use std::collections::{HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
 use crossterm::event::{
     self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
-use crossterm::style::Color;
 use glam::Vec3;
+use vcts_ttylib::pacer::FramePacer;
+use vcts_ttylib::Color;
 
 use crate::command;
 use crate::render::scale::ScaleMode;
 use crate::render::scene::{body_color, RenderQuality, Representation};
 use crate::render::session::{RenderOptions, RenderSession};
-use crate::render::{camera::Camera, cell::Cell, terminal, FrameBuffer};
+use crate::render::{camera::Camera, palette, terminal, FrameBuffer};
 use crate::scenario::Loaded;
 use crate::sim::World;
 use crate::{render, trace};
@@ -38,9 +39,9 @@ impl TraceMode {
 
 pub fn run(loaded: Loaded, screensaver: bool) -> Result<()> {
     terminal::install_panic_hook();
-    terminal::setup()?;
+    let mut session = terminal::setup()?;
     let result = run_loop(loaded, screensaver);
-    terminal::restore()?;
+    session.restore()?;
     result
 }
 
@@ -109,10 +110,9 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
     let mut hist_cursor: Option<usize> = None;
     const HIST_CAP: usize = 1800;
 
-    let frame = Duration::from_millis(33);
+    let mut pacer = FramePacer::with_interval(Duration::from_millis(33));
+    let mut output = terminal::Output::new();
     loop {
-        let t0 = Instant::now();
-
         // --- input: drain all pending events ---
         while event::poll(Duration::ZERO)? {
             match event::read()? {
@@ -452,12 +452,9 @@ fn run_loop(loaded: Loaded, screensaver_start: bool) -> Result<()> {
                 draw_details(fb, &world, i);
             }
         }
-        terminal::flush(render_session.framebuffer())?;
-        render_session.framebuffer_mut().swap();
+        output.flush(render_session.framebuffer())?;
 
-        if let Some(rem) = frame.checked_sub(t0.elapsed()) {
-            std::thread::sleep(rem);
-        }
+        pacer.wait();
         let _ = (tw, th);
     }
 }
@@ -508,8 +505,8 @@ fn draw_hud(
         if y >= h.saturating_sub(1) {
             break;
         }
-        let col = if i == 0 { sel_color } else { Color::Grey };
-        fb.write_str(px, y, line, col, Color::Reset);
+        let col = if i == 0 { sel_color } else { palette::GREY };
+        fb.write_str(px, y, line, col, Color::Default);
     }
 
     // Bottom bar: command line while typing, else status/help (or a message).
@@ -517,16 +514,7 @@ fn draw_hud(
         return;
     }
     for x in 0..w {
-        fb.write_overlay(
-            x,
-            h - 1,
-            Cell {
-                ch: ' ',
-                fg: Color::Black,
-                bg: Color::DarkGrey,
-                depth: f32::MAX,
-            },
-        );
+        fb.write_overlay(x, h - 1, ' ', palette::BLACK, palette::DARK_GREY);
     }
     let bar = if let Some(cmd) = command {
         format!(":{cmd}█")
@@ -545,11 +533,11 @@ fn draw_hud(
         )
     };
     let fg = if command.is_some() {
-        Color::Yellow
+        palette::YELLOW
     } else {
-        Color::White
+        palette::WHITE
     };
-    fb.write_str(0, h - 1, &bar, fg, Color::DarkGrey);
+    fb.write_str(0, h - 1, &bar, fg, palette::DARK_GREY);
 }
 
 /// Explainer panel shown when entering the helical/vortex views (None otherwise).
@@ -702,20 +690,11 @@ fn draw_details(fb: &mut FrameBuffer, world: &World, i: usize) {
                 }
                 _ => ' ',
             };
-            fb.write_overlay(
-                x0 + col,
-                y0 + row,
-                Cell {
-                    ch,
-                    fg: accent,
-                    bg: Color::Reset,
-                    depth: f32::MAX,
-                },
-            );
+            fb.write_overlay(x0 + col, y0 + row, ch, accent, Color::Default);
         }
     }
     for (r, line) in lines.iter().enumerate() {
-        let fg = if r == 0 { accent } else { Color::Grey };
-        fb.write_str(x0 + 1, y0 + 1 + r as u16, line, fg, Color::Reset);
+        let fg = if r == 0 { accent } else { palette::GREY };
+        fb.write_str(x0 + 1, y0 + 1 + r as u16, line, fg, Color::Default);
     }
 }

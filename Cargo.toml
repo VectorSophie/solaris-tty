@@ -12,6 +12,7 @@ crossterm = "0.28"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 anyhow = "1"
+vcts-ttylib = { git = "https://github.com/VectorSophie/vcts-ttylib", rev = "777bfa044849b9a4eaa4ae2e2461ab925b648afc", default-features = false, features = ["depth", "crossterm-0_28"] }
 
 [profile.release]
 lto = true

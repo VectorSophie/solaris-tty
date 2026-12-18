@@ -210,9 +210,11 @@ fn earth_closeup_pixel_colors(
     fb.clear();
     scene::render(&mut fb, &cam, &world, earth, &stars, &[], options);
     fb.composite_pixels();
-    fb.dirty_iter()
-        .filter_map(|(_, _, cell)| match cell.fg {
-            crossterm::style::Color::Rgb { r, g, b } => Some((r, g, b)),
+    fb.cells()
+        .cells()
+        .iter()
+        .filter_map(|cell| match cell.fg {
+            solaris_tty::render::Color::Rgb(r, g, b) => Some((r, g, b)),
             _ => None,
         })
         .collect()
@@ -267,9 +269,11 @@ fn planet_disc_luminance(star_positions: &[[f64; 3]]) -> f32 {
     fb.clear();
     scene::render(&mut fb, &cam, &world, 0, &stars, &[], options);
     fb.composite_pixels();
-    fb.dirty_iter()
-        .filter_map(|(_, _, cell)| match cell.fg {
-            crossterm::style::Color::Rgb { r, g, b } => Some(r as f32 + g as f32 + b as f32),
+    fb.cells()
+        .cells()
+        .iter()
+        .filter_map(|cell| match cell.fg {
+            solaris_tty::render::Color::Rgb(r, g, b) => Some(r as f32 + g as f32 + b as f32),
             _ => None,
         })
         .sum()

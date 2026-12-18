@@ -147,8 +147,8 @@ fn record(path: &str) -> Result<()> {
             0,
             h - 1,
             &caption,
-            crossterm::style::Color::White,
-            crossterm::style::Color::DarkGrey,
+            solaris_tty::render::palette::WHITE,
+            solaris_tty::render::palette::DARK_GREY,
         );
 
         let t = i as f64 * dt;

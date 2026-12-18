@@ -4,8 +4,8 @@
 //! ponytail: tiny LCG instead of a rand dependency — a starfield doesn't need
 //! crypto-grade randomness.
 
-use crossterm::style::Color;
 use glam::Vec3;
+use vcts_ttylib::Color;
 
 pub struct Star {
     pub dir: Vec3,
@@ -50,9 +50,5 @@ pub fn generate(n: usize) -> Vec<Star> {
 }
 
 fn tint(b: f32, r: f32, g: f32, bl: f32) -> Color {
-    Color::Rgb {
-        r: (b * r) as u8,
-        g: (b * g) as u8,
-        b: (b * bl) as u8,
-    }
+    Color::Rgb((b * r) as u8, (b * g) as u8, (b * bl) as u8)
 }
